@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { useQueryClient } from '@tanstack/solid-query';
 import { createSignal, For, Show } from 'solid-js';
 import { ErrorBox, Field, FormModal, Loading, RankBadge, toast, toastError } from '../components/ui';
@@ -45,6 +46,7 @@ export default function Ranks() {
         </div>
         <Show when={isSuper()}>
           <button class="btn btn-primary" onClick={() => open('new')}>
+<Icon name="plus" />
             رتبة جديدة
           </button>
         </Show>
@@ -91,9 +93,11 @@ export default function Ranks() {
                           <Show when={isSuper() && !r.builtIn}>
                             <div class="row" style={{ '--gap': '4px', 'justify-content': 'flex-end' }}>
                               <button class="btn btn-sm" onClick={() => open(r)}>
+<Icon name="edit" />
                                 تعديل
                               </button>
-                              <button class="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} disabled={r.members > 0} title={r.members ? 'انقل أعضاءها أولاً' : undefined} onClick={() => remove(r)}>
+                              <button class="btn btn-danger btn-sm" disabled={r.members > 0} title={r.members ? 'انقل أعضاءها أولاً' : undefined} onClick={() => remove(r)}>
+<Icon name="trash" />
                                 حذف
                               </button>
                             </div>

@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { A, useSearchParams } from '@solidjs/router';
 import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/solid-query';
 import { createSignal, For, Show } from 'solid-js';
@@ -71,6 +72,7 @@ export default function Withdrawals() {
         </div>
         <Show when={status() === 'APPROVED' && list.data?.total && canWrite()}>
           <button class="btn" onClick={exportCsv}>
+<Icon name="download" />
             تصدير ملف التحويلات (CSV)
           </button>
         </Show>
@@ -156,12 +158,14 @@ export default function Withdrawals() {
                             <Show when={canWrite()}>
                               <div class="row" style={{ '--gap': '6px', 'justify-content': 'flex-end', 'flex-wrap': 'nowrap' }}>
                                 <Show when={w.status === 'PENDING'}>
-                                  <button class="btn btn-primary btn-sm" disabled={busy() === w.id} onClick={() => act(w, 'approve')}>
+                                  <button class="btn btn-ok btn-sm" disabled={busy() === w.id} onClick={() => act(w, 'approve')}>
+<Icon name="check" />
                                     وافق
                                   </button>
                                 </Show>
                                 <Show when={w.status === 'APPROVED'}>
                                   <button class="btn btn-primary btn-sm" disabled={busy() === w.id} onClick={() => act(w, 'paid')}>
+<Icon name="bank" />
                                     تم التحويل
                                   </button>
                                 </Show>
@@ -174,6 +178,7 @@ export default function Withdrawals() {
                                       setRejecting(w);
                                     }}
                                   >
+<Icon name="x" />
                                     ارفض
                                   </button>
                                 </Show>

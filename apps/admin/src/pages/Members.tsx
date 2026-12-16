@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { useNavigate, useSearchParams } from '@solidjs/router';
 import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/solid-query';
 import { createSignal, For, Show } from 'solid-js';
@@ -11,11 +12,12 @@ const PAGE_SIZE = 25;
 export const useRanks = () => createQuery(() => ({ queryKey: ['ranks'], queryFn: () => get<Rank[]>('/admin/ranks'), staleTime: 300_000 }));
 
 export default function Members() {
-  const [params, setParams] = useSearchParams<{ q?: string; rankCode?: string; status?: string; page?: string }>();
+  const [params, setParams] = useSearchParams<{ q?: string; rankCode?: string; status?: string; page?: string; new?: string }>();
   const page = () => Number(params.page ?? 1);
   const nav = useNavigate();
   const ranks = useRanks();
-  const [creating, setCreating] = createSignal(false);
+  const [creating, setCreating] = createSignal(!!params.new);
+  if (params.new) setParams({ new: undefined }, { replace: true });
 
   const list = createQuery(() => ({
     queryKey: ['members', params.q, params.rankCode, params.status, page()],
@@ -47,6 +49,7 @@ export default function Members() {
           </select>
           <Show when={canWrite()}>
             <button class="btn btn-primary" onClick={() => setCreating(true)}>
+<Icon name="userPlus" />
               إضافة عضو
             </button>
           </Show>

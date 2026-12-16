@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/solid-query';
 import { createEffect, createSignal, For, Match, on, Show, Switch } from 'solid-js';
@@ -585,6 +586,7 @@ function NetworkTab(props: { id: string; name: string }) {
                     <td class="end">
                       <Show when={m.directCount} fallback={<span class="faint num">0</span>}>
                         <button class="btn btn-sm" onClick={() => open(m)}>
+<Icon name="network" />
                           <span class="num">{n(m.directCount)}</span> عرض شبكته
                         </button>
                       </Show>

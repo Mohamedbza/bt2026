@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { createSignal, Show } from 'solid-js';
 import { Field, toast, toastError } from '../components/ui';
 import { post } from '../lib/api';
@@ -62,6 +63,7 @@ export default function Notify() {
           </Show>
           <div>
             <button class="btn btn-primary" disabled={!canWrite() || !ready() || busy()}>
+<Icon name="send" />
               {busy() ? 'جارٍ الإرسال…' : target() === 'all' ? 'أرسل إلى الجميع' : 'أرسل'}
             </button>
           </div>

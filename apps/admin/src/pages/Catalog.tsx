@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { useSearchParams } from '@solidjs/router';
 import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/solid-query';
 import { createSignal, For, JSX, Show } from 'solid-js';
@@ -12,11 +13,13 @@ type Kind = 'courses' | 'products';
 const PAGE_SIZE = 20;
 
 export default function Catalog() {
-  const [params, setParams] = useSearchParams<{ kind?: Kind; q?: string; page?: string }>();
+  const [params, setParams] = useSearchParams<{ kind?: Kind; q?: string; page?: string; new?: string }>();
   const kind = () => params.kind ?? 'courses';
   const page = () => Number(params.page ?? 1);
   const qc = useQueryClient();
-  const [editing, setEditing] = createSignal<Course | Product | 'new' | null>(null);
+  // ?new=1 (from the dashboard's quick actions) opens the add form straight away
+  const [editing, setEditing] = createSignal<Course | Product | 'new' | null>(params.new ? 'new' : null);
+  if (params.new) setParams({ new: undefined }, { replace: true });
 
   const list = createQuery(() => ({
     queryKey: ['catalog', kind(), params.q, page()],
@@ -55,6 +58,7 @@ export default function Catalog() {
           <Search value={params.q ?? ''} onInput={(q) => setParams({ q: q || undefined, page: undefined })} placeholder="ابحث بالعنوان" />
           <Show when={canWrite()}>
             <button class="btn btn-primary" onClick={() => setEditing('new')}>
+<Icon name="plus" />
               {kind() === 'courses' ? 'إضافة دورة' : 'إضافة منتج'}
             </button>
           </Show>
@@ -127,12 +131,15 @@ export default function Catalog() {
                               <Show when={canWrite()}>
                                 <div class="row" style={{ '--gap': '4px', 'justify-content': 'flex-end', 'flex-wrap': 'nowrap' }}>
                                   <button class="btn btn-sm" onClick={() => setEditing(it)}>
+<Icon name="edit" />
                                     تعديل
                                   </button>
-                                  <button class="btn btn-ghost btn-sm" onClick={() => togglePublish(it)}>
+                                  <button class={`btn btn-sm ${it.published ? 'btn-warn' : 'btn-ok'}`} onClick={() => togglePublish(it)}>
+                                    <Icon name={it.published ? 'eyeOff' : 'eye'} />
                                     {it.published ? 'إخفاء' : 'نشر'}
                                   </button>
-                                  <button class="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => remove(it)}>
+                                  <button class="btn btn-danger btn-sm" onClick={() => remove(it)}>
+<Icon name="trash" />
                                     حذف
                                   </button>
                                 </div>

@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { colorName, swatch } from '../lib/colors';
 import { A, useSearchParams } from '@solidjs/router';
 import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/solid-query';
@@ -365,10 +366,12 @@ function OrderView(props: { id: string; onDecided: (id: string) => Promise<void>
 
                 <Show when={pending() && canWrite()}>
                   <div class="actions-bar">
-                    <button class="btn btn-primary btn-lg" disabled={busy() || !preview.data} onClick={approve}>
+                    <button class="btn btn-ok-solid btn-lg" disabled={busy() || !preview.data} onClick={approve}>
+<Icon name="check" />
                       {busy() ? 'جارٍ التنفيذ…' : preview.data ? `وافق ووزّع ${da(preview.data.totalCommissions)}` : 'وافق'}
                     </button>
                     <button class="btn btn-danger btn-lg" disabled={busy()} onClick={() => props.setRejecting(true)}>
+<Icon name="x" />
                       ارفض <kbd>R</kbd>
                     </button>
                     <span class="faint small grow note" style={{ 'text-align': 'end' }}>

@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons';
 import { createQuery, useQueryClient } from '@tanstack/solid-query';
 import { createSignal, For, Show } from 'solid-js';
 import { Empty, ErrorBox, Field, FormModal, Loading, toast, toastError } from '../components/ui';
@@ -45,6 +46,7 @@ export default function Admins() {
             setCreating(true);
           }}
         >
+<Icon name="userPlus" />
           إضافة مشرف
         </button>
       </div>
@@ -100,10 +102,12 @@ export default function Admins() {
                                 setPwFor(a);
                               }}
                             >
+<Icon name="key" />
                               كلمة مرور جديدة
                             </button>
                             <Show when={!me()}>
-                              <button class="btn btn-ghost btn-sm" style={{ color: a.active ? 'var(--red)' : undefined }} onClick={() => update(a, { active: !a.active }, a.active ? 'أُوقف المشرف وسُجّل خروجه.' : 'أُعيد تفعيل المشرف.')}>
+                              <button class="btn btn-warn btn-sm" style={{ color: a.active ? 'var(--red)' : undefined }} onClick={() => update(a, { active: !a.active }, a.active ? 'أُوقف المشرف وسُجّل خروجه.' : 'أُعيد تفعيل المشرف.')}>
+<Icon name="power" />
                                 {a.active ? 'إيقاف' : 'إعادة تفعيل'}
                               </button>
                             </Show>

@@ -9,7 +9,7 @@ export interface Series {
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const W = 720;
-const H = 240;
+const H = 280;
 const PAD = { top: 12, bottom: 28, side: 44 };
 
 function niceMax(v: number) {
@@ -56,7 +56,7 @@ export default function BarChart(props: {
         <g class="axis">
           <For each={ticks()}>
             {(t) => (
-              <text x={W - PAD.side + 8} y={y(t) + 4} text-anchor="start">
+              <text x={W - PAD.side + 8} y={y(t) + 4} text-anchor="start" direction="ltr">
                 {compact.format(t)}
               </text>
             )}

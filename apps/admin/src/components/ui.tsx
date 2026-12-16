@@ -1,3 +1,4 @@
+import { Icon, type IconName } from './icons';
 import { createEffect, createSignal, For, JSX, onCleanup, Show, splitProps } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { n } from '../lib/fmt';
@@ -100,6 +101,7 @@ export function FormModal(props: {
             {busy() ? 'جارٍ التنفيذ…' : props.submitLabel}
           </button>
           <button type="button" class="btn btn-ghost" onClick={props.onClose}>
+<Icon name="x" />
             إلغاء
           </button>
         </div>
@@ -202,12 +204,14 @@ export function Pager(props: { page: number; pageSize: number; total: number; on
         </span>
         <div class="row" style={{ '--gap': '6px' }}>
           <button class="btn btn-sm" disabled={props.page <= 1} onClick={() => props.onPage(props.page - 1)}>
+<Icon name="prev" />
             السابق
           </button>
           <span class="num ltr">
             {props.page} / {pages()}
           </span>
           <button class="btn btn-sm" disabled={props.page >= pages()} onClick={() => props.onPage(props.page + 1)}>
+<Icon name="next" />
             التالي
           </button>
         </div>
@@ -216,9 +220,12 @@ export function Pager(props: { page: number; pageSize: number; total: number; on
   );
 }
 
-export function Empty(props: { title: string; children?: JSX.Element }) {
+export function Empty(props: { title: string; icon?: IconName; children?: JSX.Element }) {
   return (
     <div class="empty">
+      <span class="empty-ic">
+        <Icon name={props.icon ?? 'check'} size={24} />
+      </span>
       <b>{props.title}</b>
       {props.children}
     </div>
@@ -239,6 +246,7 @@ export function ErrorBox(props: { error: unknown; retry?: () => void }) {
       <span>{errorText(props.error)}</span>
       <Show when={props.retry}>
         <button class="btn btn-sm" onClick={() => props.retry!()}>
+<Icon name="refresh" />
           إعادة المحاولة
         </button>
       </Show>
@@ -276,6 +284,7 @@ export function Copy(props: { text: string; label?: string }) {
         setTimeout(() => setDone(false), 1500);
       }}
     >
+<Icon name="copy" />
       {done() ? 'نُسخ ✓' : (props.label ?? 'نسخ')}
     </button>
   );
