@@ -29,7 +29,7 @@ export default function Login() {
       <div class="login-form">
         <form class="stack" style={{ '--gap': '16px' }} onSubmit={submit}>
           <div class="brand" style={{ padding: 0, 'margin-bottom': '12px' }}>
-            <div class="brand-mark ltr">BT</div>
+            <div class="brand-mark"><img src="/logo.png" alt="" width="38" height="38" /></div>
             <div>
               <b>Business Titans</b>
               <span>لوحة الإدارة</span>

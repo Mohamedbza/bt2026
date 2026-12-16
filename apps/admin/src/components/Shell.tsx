@@ -76,7 +76,7 @@ function Layout(props: { children: any }) {
           ✕
         </button>
         <div class="brand">
-          <div class="brand-mark ltr">BT</div>
+          <div class="brand-mark"><img src="/logo-white.png" alt="" width="38" height="38" /></div>
           <div>
             <b>Business Titans</b>
             <span>لوحة الإدارة</span>

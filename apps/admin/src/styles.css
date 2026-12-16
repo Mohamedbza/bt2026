@@ -1,37 +1,40 @@
-/* Business Titans back office: "night ledger".
-   Mobile-first (phones are the main device); desktop layout is layered on with min-width queries.
-   Deep teal-slate surfaces, mint for money that moves in, coral for refusals, brass only for rank.
-   The one loud element stays the commission ladder on the order screen. */
+/* Business Titans back office, in the storefront's language:
+   navy from the logo for structure, paper-light work surface, Beiruti for figures,
+   green only for money that moves in, amber only for what is waiting on an admin.
+   The logo's diagonal cut marks the active place (nav, queue) and the loud element stays the commission ladder. */
 :root {
-  color-scheme: dark;
-  --bg: #0e171b;
-  --surface: #16232a;
-  --raised: #1d2d35;
-  --raised-2: #243840;
-  --line: #263a43;
-  --line-2: #34505b;
-  --text: #e7efec;
-  --text-2: #9db0ad;
-  --text-3: #6e8380;
+  color-scheme: light;
+  --bg: #f3f5fa;
+  --surface: #ffffff;
+  --raised: #f0f3f9;
+  --raised-2: #e5eaf3;
+  --line: #e1e6ef;
+  --line-2: #cbd3e1;
+  --text: #0f1b33;
+  --text-2: #4a5670;
+  --text-3: #7a859b;
 
-  --mint: #3ccb98;
-  --mint-strong: #2fb585;
-  --mint-ink: #04140e;
-  --mint-soft: rgba(60, 203, 152, 0.13);
-  --coral: #f07178;
-  --coral-soft: rgba(240, 113, 120, 0.13);
-  --amber: #f0b54a;
-  --amber-soft: rgba(240, 181, 74, 0.13);
-  --sky: #8cc4ff;
-  --sky-soft: rgba(140, 196, 255, 0.11);
-  --brass: #e0b565;
-  --silver: #b8c2cc;
-  --bronze: #d49a73;
-  --chart-a: #2fb585;
-  --chart-b: #c98a28;
-  --focus: #8cc4ff;
+  --navy: #2c4486;
+  --navy-deep: #1a2a55;
+  --navy-tint: #e8edf8;
+  --mint: #138a5e;
+  --mint-strong: #2c4486; /* primary actions are navy; green stays for money */
+  --mint-ink: #ffffff;
+  --mint-soft: #e3f4ec;
+  --coral: #b93a28;
+  --coral-soft: #fbe9e5;
+  --amber: #a5650a;
+  --amber-fill: #f3b059;
+  --amber-soft: #fdf1de;
+  --sky: #2c4486;
+  --sky-soft: #e8edf8;
+  --brass: #9a6a12;
+  --silver: #5d6b7e;
+  --bronze: #95562e;
+  --chart-a: #2c4486;
+  --chart-b: #e49a2f;
+  --focus: #2c4486;
 
-  /* aliases used by inline styles in components */
   --ink: var(--text);
   --ink-2: var(--text-2);
   --ink-3: var(--text-3);
@@ -39,14 +42,15 @@
   --green-ink: var(--mint);
 
   --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 18px;
+  --r-md: 14px;
+  --r-lg: 20px;
   --nav-h: 64px;
   --tap: 44px;
+  --f-display: 'Beiruti', 'IBM Plex Sans Arabic', system-ui, sans-serif;
 
-  font-family: 'Readex Pro', 'Segoe UI', Tahoma, sans-serif;
-  font-size: 16px;
-  line-height: 1.55;
+  font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
@@ -491,3 +495,93 @@ pre.json { margin: 0; padding: 10px 12px; background: var(--bg); border-radius: 
   .order-body { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); }
   .receipt { border-bottom: 0; border-inline-end: 1px solid var(--line); }
 }
+
+/* =================== brand layer =================== */
+h1, h2 { font-family: var(--f-display); font-weight: 800; }
+h1 { font-size: 1.7rem; }
+h2 { font-size: 1.2rem; }
+a { color: var(--navy); }
+::selection { background: rgba(44, 68, 134, .2); }
+.select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%234a5670' stroke-width='1.6'%3E%3Cpath d='m1 1.5 5 5 5-5'/%3E%3C/svg%3E"); }
+.input, .select, .textarea { background: var(--surface); }
+.panel { box-shadow: 0 1px 0 rgba(15, 27, 51, .03); }
+
+/* navy sidebar */
+.sidebar { background: var(--navy-deep); color: #fff; }
+.sidebar .brand span, .sidebar .nav-group { color: #93a2c9; }
+.brand-mark { background: none; width: 38px; height: 38px; border-radius: 0; }
+.brand-mark img { width: 38px; height: 38px; }
+.brand b { font-family: var(--f-display); font-size: 1.05rem; font-weight: 800; }
+.nav a { color: #c5cfe8; position: relative; }
+.nav a:hover { background: rgba(255, 255, 255, .06); color: #fff; text-decoration: none; }
+.nav a.active { background: rgba(255, 255, 255, .1); color: #fff; box-shadow: none; }
+.nav a.active::before {
+  content: ''; position: absolute; inset-block: 8px; inset-inline-start: -14px; width: 6px; background: var(--amber-fill);
+  clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
+}
+.nav .count { background: var(--amber-fill); color: #4a2b00; }
+.whoami { border-top-color: rgba(255, 255, 255, .12); }
+.whoami .muted { color: #93a2c9; }
+.sidebar .btn { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .16); color: #fff; }
+.sidebar .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .14); }
+
+.bottomnav { background: rgba(255, 255, 255, .96); }
+.bottomnav .active { color: var(--navy); }
+.bottomnav .badge { background: var(--amber-fill); color: #4a2b00; }
+
+.btn-primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--navy-deep); border-color: var(--navy-deep); }
+.btn-danger-solid { color: #fff; }
+.tabs button[aria-selected='true'] { background: var(--navy-deep); border-color: var(--navy-deep); color: #fff; }
+.tabs button[aria-selected='true'] .count { color: var(--amber-fill); }
+.tabs .count { color: var(--amber); }
+.check input { accent-color: var(--navy); }
+
+.notice { color: #6b4006; border-color: #f4d9ad; }
+.notice.error { color: var(--coral); border-color: #f1c7bf; }
+.notice.info { color: var(--navy-deep); border-color: #cdd7ef; }
+.toast { background: var(--navy-deep); color: #fff; box-shadow: 0 12px 30px -10px rgba(15, 27, 51, .5); }
+.toast.ok::before { color: #6fe0b2; }
+.toast.error { color: #fff; }
+dialog.modal::backdrop { background: rgba(15, 27, 51, .45); }
+.tip { background: var(--navy-deep); color: #fff; }
+.chart .hit:hover, .chart .hit.on { fill: rgba(44, 68, 134, .06); }
+
+/* figures read in the display face */
+.work .big, .figures dd, .balance-block .big, .bill .total, .money, .stat-big { font-family: var(--f-display); }
+.work .big { font-weight: 800; color: var(--text); }
+.work .has { border-color: #f4d9ad; background: linear-gradient(180deg, var(--amber-soft), transparent 75%), var(--surface); }
+.work .has .big { color: var(--amber); }
+.figures dd { font-weight: 800; }
+.balance-block .big { font-weight: 800; }
+
+.queue button[aria-current='true'] { background: var(--navy-tint); box-shadow: inset -4px 0 0 var(--navy); }
+.actions-bar { background: rgba(255, 255, 255, .96); }
+.receipt-frame { background: var(--raised); }
+.lightbox { background: rgba(15, 27, 51, .92); }
+
+/* ladder: navy rungs, level 1 in amber as on the storefront */
+.rung .lvl { background: var(--navy); color: #fff; font-family: var(--f-display); }
+.rung:first-child .lvl { background: var(--amber-fill); color: #4a2b00; }
+.rung .bar i { background: var(--navy); box-shadow: none; border-radius: 0; clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+.rung:first-child .bar i { background: var(--amber-fill); }
+.rung .amt { color: var(--mint); font-family: var(--f-display); font-size: 1.02rem; }
+
+.rank.BRONZE { background: #f8ece4; border-color: #e7c8b2; }
+.rank.SILVER { background: #eef1f5; border-color: #cfd6df; }
+.rank.GOLD { background: #fbf1db; border-color: #ecd29b; }
+
+.phone-preview { background: linear-gradient(160deg, var(--navy), var(--navy-deep)); border-color: var(--navy); }
+pre.json { background: var(--raised); }
+
+@media (min-width: 1024px) {
+  .sidebar { background: var(--navy-deep); border-inline-end: 0; }
+  .login-side {
+    background: var(--navy-deep); color: #fff; border-inline-start: 0;
+    clip-path: polygon(48px 0, 100% 0, 100% 100%, 0 100%);
+  }
+  .login-side p { color: #c5cfe8; }
+  .login-side .login-ladder i { background: #fff; opacity: .9; border-radius: 0; clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+  .login-side .login-ladder i:first-child { background: var(--amber-fill); opacity: 1; }
+}
+.login-ladder i { background: var(--navy); border-radius: 0; }
