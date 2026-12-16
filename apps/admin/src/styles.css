@@ -585,3 +585,22 @@ pre.json { background: var(--raised); }
   .login-side .login-ladder i:first-child { background: var(--amber-fill); opacity: 1; }
 }
 .login-ladder i { background: var(--navy); border-radius: 0; }
+
+/* image uploader */
+.dropzone { display: grid; justify-items: center; gap: 4px; width: 100%; padding: 22px 16px; background: var(--raised); border: 1.5px dashed var(--line-2); border-radius: var(--r-md); color: var(--text-2); font: inherit; }
+.dropzone svg { color: var(--navy); }
+.dropzone b { color: var(--text); font-weight: 600; }
+.dropzone small { font-size: 0.8rem; color: var(--text-3); }
+.dropzone:hover:not(:disabled), .dropzone.over { border-color: var(--navy); background: var(--navy-tint); color: var(--navy); }
+.dropzone:disabled { cursor: progress; opacity: .75; }
+.images:empty { display: none; }
+.images .cover-tag, .images .cover-btn {
+  position: absolute; inset-inline-start: 4px; bottom: 4px; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+}
+.images .cover-tag { background: var(--amber-fill); color: #4a2b00; }
+.images figure .cover-btn { top: auto; inset-inline-end: auto; width: auto; height: auto; background: rgba(15, 27, 51, .7); color: #fff; opacity: 0; transition: opacity .12s; }
+.images figure:hover .cover-btn, .images figure .cover-btn:focus-visible { opacity: 1; }
+.images figure.uploading { display: grid; place-items: center; }
+.images .spin { width: 22px; height: 22px; border: 2.5px solid var(--navy); border-inline-end-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+@media (hover: none) { .images figure .cover-btn { opacity: 1; } }

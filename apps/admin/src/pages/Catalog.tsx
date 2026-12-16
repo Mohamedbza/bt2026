@@ -163,57 +163,111 @@ export default function Catalog() {
 }
 
 /* ---------- shared form bits ---------- */
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/** Upload-only: the admin picks or drops files; they go straight to storage. The first image is the cover. */
 function ImagePicker(props: { purpose: 'course' | 'product'; images: string[]; onChange: (v: string[]) => void; max: number }) {
-  const [busy, setBusy] = createSignal(false);
-  const [url, setUrl] = createSignal('');
-  const pick = async (files: FileList | null) => {
-    if (!files?.length) return;
-    setBusy(true);
-    try {
-      const urls: string[] = [];
-      for (const f of Array.from(files).slice(0, props.max - props.images.length)) urls.push(await upload(f, props.purpose));
-      props.onChange([...props.images, ...urls]);
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(false);
-    }
+  const [uploading, setUploading] = createSignal(0);
+  const [over, setOver] = createSignal(false);
+  let input: HTMLInputElement | undefined;
+  const room = () => props.max - props.images.length;
+
+  const pick = async (list: FileList | null | undefined) => {
+    const all = Array.from(list ?? []);
+    if (!all.length) return;
+    const bad = all.filter((f) => !IMAGE_TYPES.includes(f.type) || f.size > MAX_IMAGE_BYTES);
+    if (bad.length) toast(`تم تجاهل ${bad.length} ملف: الصيغ المقبولة JPG وPNG وWEBP وحتى 10 ميغابايت.`);
+    const files = all.filter((f) => !bad.includes(f)).slice(0, room());
+    if (all.length - bad.length > files.length) toast(`الحد الأقصى ${props.max} صور.`);
+    if (!files.length) return;
+    setUploading(files.length);
+    const done: string[] = [];
+    // three at a time: fast on good connections without choking a phone on 4G
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        try {
+          done[i] = await upload(files[i]!, props.purpose);
+        } catch (e) {
+          toastError(e);
+        } finally {
+          setUploading((n) => n - 1);
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    props.onChange([...props.images, ...done.filter(Boolean)]);
+    if (input) input.value = '';
   };
+
+  const makeCover = (i: number) => {
+    const v = [...props.images];
+    const [x] = v.splice(i, 1);
+    props.onChange([x!, ...v]);
+  };
+
   return (
     <div class="stack" style={{ '--gap': '8px' }}>
-      <Show when={props.images.length}>
-        <div class="images">
-          <For each={props.images}>
-            {(src, i) => (
-              <figure>
-                <img src={src} alt="" />
-                <button type="button" aria-label="إزالة الصورة" onClick={() => props.onChange(props.images.filter((_, j) => j !== i()))}>
-                  ×
-                </button>
-              </figure>
-            )}
-          </For>
-        </div>
-      </Show>
-      <Show when={props.images.length < props.max}>
-        <label class="dropzone">
-          {busy() ? 'جارٍ الرفع…' : 'اختر صورة من جهازك (حتى 10 ميغابايت)'}
-          <input type="file" accept="image/jpeg,image/png,image/webp" multiple={props.max > 1} class="sr-only" onChange={(e) => pick(e.currentTarget.files)} disabled={busy()} />
-        </label>
-        <div class="row" style={{ '--gap': '6px' }}>
-          <input class="input ltr grow" placeholder="أو ألصق رابط صورة https://…" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} style={{ flex: 1 }} />
-          <button
-            type="button"
-            class="btn"
-            disabled={!/^https:\/\/\S+$/.test(url())}
-            onClick={() => {
-              props.onChange([...props.images, url()]);
-              setUrl('');
-            }}
-          >
-            أضف
-          </button>
-        </div>
+      <div class="images">
+        <For each={props.images}>
+          {(src, i) => (
+            <figure>
+              <img src={src} alt="" />
+              <Show
+                when={i() === 0}
+                fallback={
+                  <Show when={props.max > 1}>
+                    <button type="button" class="cover-btn" onClick={() => makeCover(i())}>
+                      اجعلها الغلاف
+                    </button>
+                  </Show>
+                }
+              >
+                <Show when={props.max > 1}>
+                  <span class="cover-tag">الغلاف</span>
+                </Show>
+              </Show>
+              <button type="button" aria-label="إزالة الصورة" onClick={() => props.onChange(props.images.filter((_, j) => j !== i()))}>
+                ×
+              </button>
+            </figure>
+          )}
+        </For>
+        <For each={Array.from({ length: uploading() })}>
+          {() => (
+            <figure class="uploading" aria-label="جارٍ الرفع">
+              <span class="spin" />
+            </figure>
+          )}
+        </For>
+      </div>
+      <Show when={room() > 0}>
+        <button
+          type="button"
+          class="dropzone"
+          classList={{ over: over() }}
+          disabled={uploading() > 0}
+          onClick={() => input?.click()}
+          onDragOver={(e) => (e.preventDefault(), setOver(true))}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setOver(false);
+            pick(e.dataTransfer?.files);
+          }}
+        >
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 16V4m0 0-4 4m4-4 4 4" />
+            <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+          </svg>
+          <b>{uploading() ? `جارٍ رفع ${uploading()}…` : props.max > 1 ? 'ارفع الصور' : 'ارفع الصورة'}</b>
+          <small>
+            {props.max > 1 ? `اضغط أو اسحب الصور هنا. يمكنك اختيار عدة صور معًا (متبقٍ ${room()}).` : 'اضغط أو اسحب الصورة هنا.'} JPG وPNG وWEBP حتى 10 ميغابايت.
+          </small>
+        </button>
+        <input ref={input} type="file" accept={IMAGE_TYPES.join(',')} multiple={props.max > 1} class="sr-only" tabIndex={-1} onChange={(e) => pick(e.currentTarget.files)} />
       </Show>
     </div>
   );
