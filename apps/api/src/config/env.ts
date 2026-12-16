@@ -1,0 +1,42 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().default(3000),
+  DATABASE_URL: z.string().url(),
+  JWT_ACCESS_SECRET: z.string().min(16),
+  JWT_ACCESS_TTL: z.string().default('15m'),
+  REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  /** 32-byte key, base64. Encrypts bank details (RIP) at rest. */
+  DATA_ENCRYPTION_KEY: z.string().refine((s) => Buffer.from(s, 'base64').length === 32, 'must be 32 bytes base64'),
+  CORS_ORIGINS: z.string().default(''),
+  MIN_WITHDRAWAL: z.coerce.number().int().positive().default(1000),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  MAIL_FROM: z.string().default('Business Titans <no-reply@businesstitans.pro>'),
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+  EXPO_ACCESS_TOKEN: z.string().optional(),
+  OUTBOX_INTERVAL_MS: z.coerce.number().int().positive().default(3000),
+});
+
+export type Env = z.infer<typeof schema>;
+
+let cached: Env | null = null;
+export function env(): Env {
+  if (cached) return cached;
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    throw new Error('Invalid environment:\n' + parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n'));
+  }
+  cached = parsed.data;
+  return cached;
+}
+/** For tests. */
+export const resetEnvCache = () => {
+  cached = null;
+};

@@ -1,0 +1,190 @@
+import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { timingSafeEqual } from 'node:crypto';
+import { newUserId, sha256, sixDigitCode } from '../common/crypto';
+import { dummyVerify, hashPassword, verifyPassword } from '../common/password';
+import { OutboxService } from '../outbox/outbox.service';
+import { PrismaService } from '../prisma/prisma.service';
+import type { Tx } from '../prisma/tx';
+import { TokensService } from './tokens.service';
+
+const RESET_TTL_MS = 10 * 60_000;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_MAX_PER_HOUR = 3;
+
+export interface CreateUserInput {
+  username: string;
+  phone: string;
+  email?: string | null;
+  password: string;
+  sponsorId: string | null;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tokens: TokensService,
+    private readonly outbox: OutboxService,
+  ) {}
+
+  /** Shared by public registration and admin "create member". */
+  async createUser(input: CreateUserInput, db: Tx | PrismaService = this.prisma) {
+    let sponsorId: string | null = null;
+    if (input.sponsorId) {
+      const code = input.sponsorId.trim();
+      const sponsor =
+        (await db.user.findUnique({ where: { id: code }, select: { id: true, status: true } })) ??
+        (await db.user.findFirst({ where: { id: { equals: code, mode: 'insensitive' } }, select: { id: true, status: true } }));
+      if (!sponsor || sponsor.status !== 'ACTIVE') {
+        throw new BadRequestException({ code: 'INVALID_SPONSOR', message: 'Referral code not found' });
+      }
+      sponsorId = sponsor.id;
+    }
+    const passwordHash = await hashPassword(input.password);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return await db.user.create({
+          data: {
+            id: newUserId(),
+            username: input.username,
+            phone: input.phone,
+            email: input.email ?? null,
+            passwordHash,
+            sponsorId,
+          },
+        });
+      } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+          const target = String(e.meta?.target ?? '');
+          if (target.includes('phone')) throw new ConflictException({ code: 'PHONE_TAKEN', message: 'Phone already registered' });
+          if (target.includes('email')) throw new ConflictException({ code: 'EMAIL_TAKEN', message: 'Email already registered' });
+          continue; // id collision → retry with a new id
+        }
+        throw e;
+      }
+    }
+    throw new Error('Could not allocate user id');
+  }
+
+  async register(input: { username: string; phone: string; email?: string; password: string; sponsorCode: string }) {
+    const user = await this.prisma.$transaction(async (tx) => {
+      const u = await this.createUser({ ...input, sponsorId: input.sponsorCode }, tx);
+      await this.outbox.enqueue(tx, {
+        type: 'notify',
+        payload: {
+          userIds: [u.sponsorId!],
+          title: 'عضو جديد في شبكتك',
+          message: `انضم ${u.username} إلى شبكتك باستعمال رمز الإحالة الخاص بك.`,
+          data: { type: 'network', id: u.id },
+        },
+      });
+      return u;
+    });
+    return { user: publicUser(user), ...(await this.tokens.issue('user', user.id)) };
+  }
+
+  async login(phone: string, password: string) {
+    const user = await this.prisma.user.findUnique({ where: { phone } });
+    if (!user) {
+      await dummyVerify(password);
+      throw invalidCredentials();
+    }
+    const { ok, needsRehash } = await verifyPassword(user.passwordHash, password);
+    if (!ok) throw invalidCredentials();
+    if (user.status !== 'ACTIVE') throw new UnauthorizedException({ code: 'ACCOUNT_DISABLED', message: 'Account disabled' });
+    if (needsRehash) {
+      await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(password) } });
+    }
+    return { user: publicUser(user), ...(await this.tokens.issue('user', user.id)) };
+  }
+
+  private findByIdentifier(identifier: string) {
+    const id = identifier.trim();
+    const digits = id.replace(/[\s.-]/g, '').replace(/^(\+213|00213)/, '0');
+    return this.prisma.user.findFirst({
+      where: { OR: [{ email: id.toLowerCase() }, { phone: digits }] },
+    });
+  }
+
+  /** Always resolves the same way (no account enumeration). */
+  async forgotPassword(identifier: string) {
+    const user = await this.findByIdentifier(identifier);
+    if (!user?.email || user.status !== 'ACTIVE') return;
+    const recent = await this.prisma.passwordResetCode.count({
+      where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 3_600_000) } },
+    });
+    if (recent >= RESET_MAX_PER_HOUR) return;
+    const code = sixDigitCode();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.passwordResetCode.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } });
+      await tx.passwordResetCode.create({
+        data: { userId: user.id, codeHash: sha256(`${user.id}:${code}`), expiresAt: new Date(Date.now() + RESET_TTL_MS) },
+      });
+      await this.outbox.enqueue(tx, {
+        type: 'email',
+        payload: {
+          to: user.email!,
+          subject: 'Business Titans — رمز إعادة تعيين كلمة السر',
+          text: `رمز إعادة تعيين كلمة السر: ${code}\nصالح لمدة 10 دقائق. إذا لم تطلب ذلك، تجاهل هذه الرسالة.`,
+        },
+      });
+    });
+  }
+
+  async resetPassword(identifier: string, code: string, newPassword: string) {
+    const fail = () => new BadRequestException({ code: 'INVALID_CODE', message: 'Invalid or expired code' });
+    const user = await this.findByIdentifier(identifier);
+    if (!user) throw fail();
+    const row = await this.prisma.passwordResetCode.findFirst({
+      where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!row || row.attempts >= RESET_MAX_ATTEMPTS) throw fail();
+    const a = Buffer.from(row.codeHash);
+    const b = Buffer.from(sha256(`${user.id}:${code}`));
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      await this.prisma.passwordResetCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
+      throw fail();
+    }
+    const hash = await hashPassword(newPassword);
+    await this.prisma.$transaction([
+      this.prisma.passwordResetCode.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
+      this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: hash } }),
+    ]);
+    await this.tokens.revokeAll('user', user.id);
+  }
+
+  async changePassword(userId: string, current: string, next: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!(await verifyPassword(user.passwordHash, current)).ok) {
+      throw new BadRequestException({ code: 'WRONG_PASSWORD', message: 'Current password is wrong' });
+    }
+    await this.prisma.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(next) } });
+    await this.tokens.revokeAll('user', userId);
+  }
+
+  async adminLogin(username: string, password: string) {
+    const admin = await this.prisma.admin.findUnique({ where: { username } });
+    if (!admin) {
+      await dummyVerify(password);
+      throw invalidCredentials();
+    }
+    const { ok, needsRehash } = await verifyPassword(admin.passwordHash, password);
+    if (!ok) throw invalidCredentials();
+    if (!admin.active) throw new UnauthorizedException({ code: 'ACCOUNT_DISABLED', message: 'Admin disabled' });
+    await this.prisma.admin.update({
+      where: { id: admin.id },
+      data: { lastLoginAt: new Date(), ...(needsRehash ? { passwordHash: await hashPassword(password) } : {}) },
+    });
+    const { passwordHash: _p, ...safe } = admin;
+    return { admin: safe, ...(await this.tokens.issue('admin', admin.id, admin.role)) };
+  }
+}
+
+const invalidCredentials = () => new UnauthorizedException({ code: 'INVALID_CREDENTIALS', message: 'Wrong phone or password' });
+
+export function publicUser<T extends { passwordHash: string }>(u: T): Omit<T, 'passwordHash'> {
+  const { passwordHash: _p, ...rest } = u;
+  return rest;
+}

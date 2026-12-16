@@ -1,0 +1,427 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ACTIVATION_FEE, CartItem, CommissionTier, Track, tierIndex } from '@bt/shared';
+import type { z } from 'zod';
+import type { orderListQuerySchema } from '@bt/shared';
+import { Order, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { AuditService } from '../audit/audit.service';
+import { computeCommissions, LedgerEntryDraft, recomputeTier } from '../commissions/engine';
+import { page, skipTake } from '../common/pagination';
+import { LedgerService } from '../ledger/ledger.service';
+import { MembershipsService } from '../memberships/memberships.service';
+import { NetworkService } from '../network/network.service';
+import { OutboxService } from '../outbox/outbox.service';
+import { PrismaService } from '../prisma/prisma.service';
+import type { Tx } from '../prisma/tx';
+import { UploadsService } from '../uploads/uploads.service';
+
+export interface QuoteLine {
+  track: Track;
+  itemId: string;
+  title: string;
+  quantity: number;
+  unitPrice: number;
+  activationFee: number;
+  lineTotal: number;
+  color?: string;
+  size?: string;
+  shoeSize?: string;
+}
+
+export interface Quote {
+  lines: QuoteLine[];
+  subtotal: number;
+  activationFees: number;
+  total: number;
+  membership: Record<Track, { active: boolean; expiresAt: Date | null }>;
+}
+
+const fmt = (n: number) => n.toLocaleString('fr-DZ');
+
+@Injectable()
+export class OrdersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ledger: LedgerService,
+    private readonly memberships: MembershipsService,
+    private readonly network: NetworkService,
+    private readonly outbox: OutboxService,
+    private readonly audit: AuditService,
+    private readonly uploads: UploadsService,
+  ) {}
+
+  // ======================= pricing =======================
+
+  /** Server-side pricing. Never trusts prices from the client. */
+  async quote(userId: string, items: CartItem[], db: Tx | PrismaService = this.prisma, now = new Date()): Promise<Quote> {
+    const courseIds = items.flatMap((i) => (i.track === 'COURSE' ? [i.courseId] : []));
+    const productIds = items.flatMap((i) => (i.track === 'PRODUCT' ? [i.productId] : []));
+    if (new Set(courseIds).size !== courseIds.length) {
+      throw new BadRequestException({ code: 'DUPLICATE_COURSE', message: 'A course appears twice in the cart' });
+    }
+
+    const [courses, products, activeCourseOrders, pendingFeeTracks, membership] = await Promise.all([
+      db.course.findMany({ where: { id: { in: courseIds }, published: true } }),
+      db.product.findMany({ where: { id: { in: productIds }, published: true } }),
+      db.order.findMany({
+        where: { userId, courseId: { in: courseIds }, status: { in: ['PENDING', 'APPROVED'] } },
+        select: { courseId: true, status: true },
+      }),
+      db.order.findMany({
+        where: { userId, status: 'PENDING', activationFee: { gt: 0 } },
+        select: { track: true },
+        distinct: ['track'],
+      }),
+      this.memberships.status(userId, now, db),
+    ]);
+
+    // A track needs the activation fee if the member is not active on it and no pending order already carries it.
+    const feeDue = new Set<Track>(
+      (['COURSE', 'PRODUCT'] as Track[]).filter((t) => !membership[t].active && !pendingFeeTracks.some((p) => p.track === t)),
+    );
+
+    const lines: QuoteLine[] = items.map((item) => {
+      if (item.track === 'COURSE') {
+        const c = courses.find((x) => x.id === item.courseId);
+        if (!c) throw new NotFoundException({ code: 'ITEM_NOT_FOUND', message: 'Course not available', itemId: item.courseId });
+        const existing = activeCourseOrders.find((o) => o.courseId === c.id);
+        if (existing?.status === 'APPROVED') throw new ConflictException({ code: 'ALREADY_OWNED', message: 'You already own this course', itemId: c.id });
+        if (existing) throw new ConflictException({ code: 'ORDER_PENDING', message: 'You already have a pending order for this course', itemId: c.id });
+        const fee = feeDue.delete('COURSE') ? ACTIVATION_FEE.COURSE : 0;
+        return { track: 'COURSE', itemId: c.id, title: c.title, quantity: 1, unitPrice: c.price, activationFee: fee, lineTotal: c.price + fee };
+      }
+      const p = products.find((x) => x.id === item.productId);
+      if (!p) throw new NotFoundException({ code: 'ITEM_NOT_FOUND', message: 'Product not available', itemId: item.productId });
+      const opt = (val: string | undefined, allowed: string[], name: string) => {
+        if (!allowed.length) return undefined;
+        if (!val) throw new BadRequestException({ code: 'OPTION_REQUIRED', message: `Choose a ${name}`, itemId: p.id });
+        if (!allowed.includes(val)) throw new BadRequestException({ code: 'INVALID_OPTION', message: `Invalid ${name}`, itemId: p.id });
+        return val;
+      };
+      const quantity = item.quantity ?? 1;
+      if (p.stock !== null && p.stock < quantity) {
+        throw new ConflictException({ code: 'OUT_OF_STOCK', message: 'Not enough stock', itemId: p.id });
+      }
+      const fee = feeDue.delete('PRODUCT') ? ACTIVATION_FEE.PRODUCT : 0;
+      return {
+        track: 'PRODUCT',
+        itemId: p.id,
+        title: p.title,
+        quantity,
+        unitPrice: p.price,
+        activationFee: fee,
+        lineTotal: p.price * quantity + fee,
+        color: opt(item.color, p.colors, 'color'),
+        size: opt(item.size, p.sizes, 'size'),
+        shoeSize: opt(item.shoeSize, p.shoeSizes, 'shoe size'),
+      };
+    });
+
+    const activationFees = lines.reduce((s, l) => s + l.activationFee, 0);
+    const total = lines.reduce((s, l) => s + l.lineTotal, 0);
+    return { lines, subtotal: total - activationFees, activationFees, total, membership };
+  }
+
+  /** Create one order per cart line, all sharing one receipt (the member paid the total in one transfer). */
+  async checkout(userId: string, input: { items: CartItem[]; receiptUrl: string; shippingAddress?: string }) {
+    this.uploads.assertOwnedUrl(input.receiptUrl, 'receipt');
+    return this.prisma.$transaction(async (tx) => {
+      // Serialize checkouts of the same member (prevents double activation fee / duplicate course orders).
+      const [user] = await tx.$queryRaw<{ shippingAddress: string | null }[]>`
+        SELECT "shippingAddress" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+      const quote = await this.quote(userId, input.items, tx);
+      const shipping = input.shippingAddress?.trim() || user?.shippingAddress || null;
+      if (quote.lines.some((l) => l.track === 'PRODUCT') && !shipping) {
+        throw new BadRequestException({ code: 'SHIPPING_REQUIRED', message: 'Shipping address required for products' });
+      }
+      const checkoutId = randomUUID();
+      const orders: Order[] = [];
+      for (const l of quote.lines) {
+        orders.push(
+          await tx.order.create({
+            data: {
+              checkoutId,
+              userId,
+              track: l.track,
+              courseId: l.track === 'COURSE' ? l.itemId : null,
+              productId: l.track === 'PRODUCT' ? l.itemId : null,
+              itemTitle: l.title,
+              quantity: l.quantity,
+              unitPrice: l.unitPrice,
+              activationFee: l.activationFee,
+              total: l.lineTotal,
+              color: l.color,
+              size: l.size,
+              shoeSize: l.shoeSize,
+              shippingAddress: l.track === 'PRODUCT' ? shipping : null,
+              receiptUrl: input.receiptUrl,
+            },
+          }),
+        );
+      }
+      if (shipping && shipping !== user?.shippingAddress) {
+        await tx.user.update({ where: { id: userId }, data: { shippingAddress: shipping } });
+      }
+      return { checkoutId, total: quote.total, orders };
+    });
+  }
+
+  async cancel(userId: string, orderId: string) {
+    const { count } = await this.prisma.order.updateMany({
+      where: { id: orderId, userId, status: 'PENDING' },
+      data: { status: 'CANCELLED' },
+    });
+    if (!count) throw new ConflictException({ code: 'NOT_CANCELLABLE', message: 'Only pending orders can be cancelled' });
+  }
+
+  // ======================= approval =======================
+
+  /**
+   * Everything approval would do, computed without writing. Used by approve() and by the admin preview.
+   */
+  private async plan(tx: Tx | PrismaService, order: Order, now: Date) {
+    const buyer = await tx.user.findUniqueOrThrow({
+      where: { id: order.userId },
+      select: { id: true, username: true, rankCode: true, rankManual: true, rank: { select: { tier: true } } },
+    });
+
+    const [spend, alreadyOwned, membership] = await Promise.all([
+      tx.$queryRaw<{ spend: number }[]>`
+        SELECT COALESCE(SUM("unitPrice" * "quantity"), 0)::int AS spend FROM "Order"
+        WHERE "userId" = ${order.userId} AND "track" = 'COURSE' AND ("status" = 'APPROVED' OR "id" = ${order.id})`,
+      order.track === 'COURSE'
+        ? tx.order.count({ where: { userId: order.userId, courseId: order.courseId, status: 'APPROVED', id: { not: order.id } } })
+        : Promise.resolve(0),
+      this.memberships.status(order.userId, now, tx),
+    ]);
+
+    const currentTier = buyer.rank.tier as CommissionTier;
+    const newTier = buyer.rankManual ? currentTier : recomputeTier(currentTier, spend[0]!.spend, true);
+    const rankChange = !buyer.rankManual && tierIndex(newTier) > tierIndex(currentTier) ? newTier : null;
+
+    const chainRows = await this.network.upline(tx, order.userId);
+    const expiries = await this.memberships.expiriesFor(tx as Tx, chainRows.map((c) => c.id), now);
+    const drafts = computeCommissions({
+      orderId: order.id,
+      track: order.track,
+      basePrice: order.unitPrice * order.quantity,
+      buyerId: order.userId,
+      buyerTier: newTier,
+      alreadyOwned: alreadyOwned > 0,
+      chain: chainRows.map((c) => ({
+        id: c.id,
+        tier: c.status === 'ACTIVE' ? c.tier : 'FREE', // disabled accounts never earn
+        membershipExpiresAt: expiries.get(c.id) ?? {},
+      })),
+      now,
+    });
+
+    return {
+      buyer,
+      rankChange,
+      drafts,
+      grantsMembership: order.activationFee > 0,
+      buyerActiveOnTrack: membership[order.track].active,
+    };
+  }
+
+  async preview(orderId: string) {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Order not found' });
+    const p = await this.plan(this.prisma, order, new Date());
+    const names = await this.prisma.user.findMany({ where: { id: { in: p.drafts.map((d) => d.userId) } }, select: { id: true, username: true } });
+    return {
+      order,
+      rankChange: p.rankChange,
+      grantsMembership: p.grantsMembership,
+      warning:
+        !p.grantsMembership && !p.buyerActiveOnTrack
+          ? 'Buyer is not active on this track and this order carries no activation fee: buyer will not be activated.'
+          : null,
+      commissions: p.drafts.map((d) => ({ ...d, username: names.find((n) => n.id === d.userId)?.username })),
+      totalCommissions: p.drafts.reduce((s, d) => s + d.amount, 0),
+    };
+  }
+
+  async approve(adminId: string, orderId: string, now = new Date()) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        // 1. Compare-and-swap: only one approval can ever win.
+        const { count } = await tx.order.updateMany({
+          where: { id: orderId, status: 'PENDING' },
+          data: { status: 'APPROVED', reviewedById: adminId, reviewedAt: now },
+        });
+        if (!count) {
+          const o = await tx.order.findUnique({ where: { id: orderId }, select: { status: true } });
+          if (!o) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Order not found' });
+          throw new ConflictException({ code: 'ALREADY_REVIEWED', message: `Order is already ${o.status}` });
+        }
+        const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+        return this.applyApproval(tx, order, now, { adminId });
+      },
+      { timeout: 30_000 },
+    );
+  }
+
+  /**
+   * Side effects of an approved order: stock, activation, rank, commissions, audit, notifications.
+   * The caller must already have moved the order to APPROVED (CAS). Also used by the Mongo migration replay.
+   */
+  async applyApproval(tx: Tx, order: Order, now: Date, opts: { adminId: string | null; replay?: boolean }) {
+    const adminId = opts.adminId;
+    // 2. Serialize all approvals of the same buyer (rank + ownership must be computed one at a time).
+    await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${order.userId} FOR UPDATE`;
+
+    // 3. Stock (atomic, never negative).
+    if (order.productId && !opts.replay) {
+      const n = await tx.$executeRaw`
+        UPDATE "Product" SET "stock" = "stock" - ${order.quantity}
+        WHERE "id" = ${order.productId} AND "stock" IS NOT NULL AND "stock" >= ${order.quantity}`;
+      if (!n) {
+        const p = await tx.product.findUnique({ where: { id: order.productId }, select: { stock: true } });
+        if (p && p.stock !== null) throw new ConflictException({ code: 'OUT_OF_STOCK', message: 'Not enough stock' });
+      }
+    }
+
+    // 4. Activation (membership) paid with this order.
+    // (replay: memberships come from legacy activation dates instead)
+    if (!opts.replay && order.activationFee > 0) {
+      await this.memberships.grant(tx, { userId: order.userId, track: order.track, source: 'ORDER', sourceOrderId: order.id, now });
+    }
+
+    // 5. Rank + commissions.
+    const p = await this.plan(tx, order, now);
+    if (p.rankChange) await tx.user.update({ where: { id: order.userId }, data: { rankCode: p.rankChange } });
+
+    await this.ledger.post(
+      tx,
+      p.drafts.map((d) => ({
+        userId: d.userId,
+        type: d.type,
+        amount: d.amount,
+        idempotencyKey: d.idempotencyKey,
+        orderId: d.orderId,
+        sourceUserId: order.userId,
+        level: d.level,
+        rateBp: d.rateBp,
+      })),
+    );
+
+    await this.audit.log(tx, {
+      adminId,
+      action: 'order.approve',
+      entity: 'Order',
+      entityId: order.id,
+      after: { total: order.total, commissions: p.drafts.length, paid: sum(p.drafts), rankChange: p.rankChange },
+    });
+
+    await this.outbox.enqueue(
+      tx,
+      {
+        type: 'notify',
+        payload: {
+          userIds: [order.userId],
+          title: 'تم قبول طلبك',
+          message: `تمت الموافقة على طلب "${order.itemTitle}".`,
+          data: { type: 'order', id: order.id },
+        },
+      },
+      ...p.drafts.map((d) => ({
+        type: 'notify' as const,
+        payload: {
+          userIds: [d.userId],
+          title: 'عمولة جديدة',
+          message: `ربحت ${fmt(d.amount)} دج من شراء ${p.buyer.username} (المستوى ${d.level}).`,
+          data: { type: 'earning', orderId: order.id },
+        },
+      })),
+    );
+
+    return { order, rankChange: p.rankChange, commissions: p.drafts, totalCommissions: sum(p.drafts) };
+  }
+
+  async reject(adminId: string, orderId: string, reason: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.order.updateMany({
+        where: { id: orderId, status: 'PENDING' },
+        data: { status: 'REJECTED', reviewedById: adminId, reviewedAt: new Date(), rejectReason: reason },
+      });
+      if (!count) throw new ConflictException({ code: 'ALREADY_REVIEWED', message: 'Order is not pending' });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      await this.audit.log(tx, { adminId, action: 'order.reject', entity: 'Order', entityId: orderId, after: { reason } });
+      await this.outbox.enqueue(tx, {
+        type: 'notify',
+        payload: {
+          userIds: [order.userId],
+          title: 'تم رفض طلبك',
+          message: `تم رفض طلب "${order.itemTitle}". السبب: ${reason}`,
+          data: { type: 'order', id: order.id },
+        },
+      });
+      return order;
+    });
+  }
+
+  // ======================= listing =======================
+
+  async listMine(userId: string, q: z.infer<typeof orderListQuerySchema>) {
+    const where: Prisma.OrderWhereInput = { userId, ...(q.status ? { status: q.status } : {}), ...(q.track ? { track: q.track } : {}) };
+    const [items, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        ...skipTake(q),
+        omit: { reviewedById: true },
+        include: { course: { select: { imageUrl: true } }, product: { select: { images: true, code: true } } },
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+    return page(items, total, q);
+  }
+
+  async listAdmin(q: z.infer<typeof orderListQuerySchema>) {
+    const where: Prisma.OrderWhereInput = {
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.track ? { track: q.track } : {}),
+      ...(q.userId ? { userId: q.userId } : {}),
+      ...(q.q
+        ? {
+            OR: [
+              { itemTitle: { contains: q.q, mode: 'insensitive' } },
+              { user: { username: { contains: q.q, mode: 'insensitive' } } },
+              { user: { phone: { contains: q.q } } },
+              { userId: q.q.toUpperCase() },
+            ],
+          }
+        : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        orderBy: { createdAt: q.status === 'PENDING' ? 'asc' : 'desc' }, // oldest pending first
+        ...skipTake(q),
+        include: { user: { select: { id: true, username: true, phone: true, rankCode: true } } },
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+    return page(items, total, q);
+  }
+
+  async getAdmin(orderId: string) {
+    const o = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        user: { select: { id: true, username: true, phone: true, rankCode: true, sponsorId: true } },
+        ledger: { select: { userId: true, amount: true, level: true, rateBp: true, type: true } },
+      },
+    });
+    if (!o) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Order not found' });
+    const siblings = await this.prisma.order.findMany({
+      where: { checkoutId: o.checkoutId, id: { not: o.id } },
+      select: { id: true, itemTitle: true, total: true, status: true },
+    });
+    return { ...o, checkoutSiblings: siblings };
+  }
+}
+
+const sum = (d: LedgerEntryDraft[]) => d.reduce((s, x) => s + x.amount, 0);

@@ -1,0 +1,10 @@
+{
+  "preset": "ts-jest",
+  "testEnvironment": "node",
+  "rootDir": ".",
+  "testRegex": "[.]e2e-spec[.]ts$",
+  "moduleNameMapper": { "^@bt/shared$": "<rootDir>/../../../packages/shared/src" },
+  "globalSetup": "<rootDir>/global-setup.js",
+  "setupFiles": ["<rootDir>/env.js"],
+  "testTimeout": 60000
+}

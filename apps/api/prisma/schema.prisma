@@ -1,0 +1,349 @@
+// Business Titans — e-commerce (courses + products) with a unilevel MLM commission plan.
+// All money is integer DA. A user's balance is the SUM of their LedgerEntry rows
+// (User.balance is a cache updated in the same transaction as every ledger insert).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CommissionTier {
+  FREE
+  BRONZE
+  SILVER
+  GOLD
+}
+
+enum Track {
+  COURSE
+  PRODUCT
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  VIEWER
+}
+
+enum OrderStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum WithdrawalStatus {
+  PENDING
+  APPROVED
+  PAID
+  REJECTED
+}
+
+enum LedgerType {
+  COMMISSION_DIRECT
+  COMMISSION_UPLINE
+  WITHDRAWAL_HOLD
+  WITHDRAWAL_RELEASE
+  ADJUSTMENT
+  MIGRATION_OPENING
+}
+
+enum MembershipSource {
+  ORDER
+  ADMIN
+  MIGRATION
+}
+
+/// Built-in ranks FREE/BRONZE/SILVER/GOLD are seeded by the init migration; admins can add more.
+/// `tier` decides the level-1 commission %. `autoRule` is reserved for admin-defined promotion rules.
+model RankDefinition {
+  code      String         @id
+  name      String
+  tier      CommissionTier
+  sortOrder Int            @unique
+  builtIn   Boolean        @default(false)
+  autoRule  Json?
+  createdAt DateTime       @default(now())
+  users     User[]
+}
+
+model User {
+  /// Short public ID, also the referral code users share.
+  id              String     @id
+  username        String
+  phone           String     @unique
+  email           String?    @unique
+  passwordHash    String
+  status          UserStatus @default(ACTIVE)
+  rankCode        String     @default("FREE")
+  rank            RankDefinition @relation(fields: [rankCode], references: [code])
+  /// true when an admin set the rank by hand; automatic recompute will not change it.
+  rankManual      Boolean    @default(false)
+  sponsorId       String?
+  sponsor         User?      @relation("Sponsorship", fields: [sponsorId], references: [id], onDelete: Restrict)
+  downline        User[]     @relation("Sponsorship")
+  shippingAddress String?
+  avatarUrl       String?
+  /// Cached SUM(LedgerEntry.amount). Never written outside a ledger transaction.
+  balance         Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  memberships   Membership[]
+  orders        Order[]
+  ledger        LedgerEntry[]
+  withdrawals   Withdrawal[]
+  notifications Notification[]
+  refreshTokens RefreshToken[]
+  deviceTokens  DeviceToken[]
+  resetCodes    PasswordResetCode[]
+
+  @@index([sponsorId])
+  @@index([createdAt])
+}
+
+model Admin {
+  id           String     @id @default(uuid())
+  username     String     @unique
+  email        String     @unique
+  passwordHash String
+  role         AdminRole  @default(ADMIN)
+  active       Boolean    @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime   @default(now())
+  auditLogs    AuditLog[]
+  refreshTokens RefreshToken[]
+}
+
+/// A user is "active" on a track while now() < expiresAt of any membership on that track.
+model Membership {
+  id            String           @id @default(uuid())
+  userId        String
+  user          User             @relation(fields: [userId], references: [id])
+  track         Track
+  startsAt      DateTime
+  expiresAt     DateTime
+  source        MembershipSource
+  sourceOrderId String?          @unique
+  note          String?
+  createdAt     DateTime         @default(now())
+
+  @@index([userId, track, expiresAt])
+}
+
+model Course {
+  id          String   @id @default(uuid())
+  legacyId    String?  @unique
+  title       String
+  description String
+  author      String
+  price       Int
+  imageUrl    String
+  rating      Float    @default(0)
+  episodes    Int      @default(0)
+  totalHours  Float    @default(0)
+  category    String?
+  /// Course content (video list URL). Only returned to owners.
+  contentUrl  String
+  published   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  orders      Order[]
+
+  @@index([published, createdAt])
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  /// Human-friendly code (p1, p2, ...).
+  code        String   @unique
+  legacyId    String?  @unique
+  title       String
+  description String
+  category    String
+  price       Int
+  images      String[]
+  colors      String[]
+  sizes       String[]
+  shoeSizes   String[]
+  rating      Float    @default(0)
+  stock       Int?
+  published   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  orders      Order[]
+
+  @@index([published, category, createdAt])
+  @@index([published, price])
+}
+
+/// One line = one order. A cart checkout creates several orders sharing checkoutId and one receipt.
+model Order {
+  id              String      @id @default(uuid())
+  legacyId        String?     @unique
+  checkoutId      String
+  userId          String
+  user            User        @relation(fields: [userId], references: [id])
+  track           Track
+  courseId        String?
+  course          Course?     @relation(fields: [courseId], references: [id])
+  productId       String?
+  product         Product?    @relation(fields: [productId], references: [id])
+  /// Item title at order time (catalog items can be renamed or deleted later).
+  itemTitle       String
+  quantity        Int         @default(1)
+  /// Server-computed snapshots. total = unitPrice * quantity + activationFee.
+  unitPrice       Int
+  activationFee   Int         @default(0)
+  total           Int
+  color           String?
+  size            String?
+  shoeSize        String?
+  shippingAddress String?
+  receiptUrl      String
+  status          OrderStatus @default(PENDING)
+  reviewedById    String?
+  reviewedAt      DateTime?
+  rejectReason    String?
+  createdAt       DateTime    @default(now())
+
+  ledger LedgerEntry[]
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@index([userId, track, status])
+  @@index([checkoutId])
+}
+
+model LedgerEntry {
+  id             String      @id @default(uuid())
+  userId         String
+  user           User        @relation(fields: [userId], references: [id])
+  type           LedgerType
+  /// Signed integer DA. Credits > 0, debits < 0.
+  amount         Int
+  orderId        String?
+  order          Order?      @relation(fields: [orderId], references: [id])
+  withdrawalId   String?
+  withdrawal     Withdrawal? @relation(fields: [withdrawalId], references: [id])
+  /// For commissions: buyer of the order and upline level (1 = direct sponsor).
+  sourceUserId   String?
+  level          Int?
+  rateBp         Int?
+  note           String?
+  createdByAdmin String?
+  idempotencyKey String      @unique
+  createdAt      DateTime    @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+  @@index([orderId])
+}
+
+model Withdrawal {
+  id           String           @id @default(uuid())
+  legacyId     String?          @unique
+  userId       String
+  user         User             @relation(fields: [userId], references: [id])
+  amount       Int
+  fullName     String
+  /// AES-256-GCM encrypted (app-level key).
+  ripNumberEnc String
+  ripKeyEnc    String
+  address      String
+  status       WithdrawalStatus @default(PENDING)
+  reviewedById String?
+  reviewedAt   DateTime?
+  paidAt       DateTime?
+  rejectReason String?
+  createdAt    DateTime         @default(now())
+  ledger       LedgerEntry[]
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  /// Optional deep link data for the app, e.g. {"type":"order","id":"..."}
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// Transactional outbox: side effects (notifications, push) run after commit.
+model OutboxEvent {
+  id          String    @id @default(uuid())
+  type        String
+  payload     Json
+  processedAt DateTime?
+  attempts    Int       @default(0)
+  lastError   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([processedAt, createdAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adminId   String?
+  admin     Admin?    @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model PasswordResetCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model DeviceToken {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  platform  String
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  adminId   String?
+  admin     Admin?   @relation(fields: [adminId], references: [id])
+  action    String
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
