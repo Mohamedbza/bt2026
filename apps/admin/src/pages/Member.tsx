@@ -213,36 +213,80 @@ export default function MemberPage() {
 
                 <aside class="panel" aria-label="إجراءات">
                   <div class="panel-head">
-                    <h3>إجراءات</h3>
+                    <h3 class="row" style={{ "--gap": "8px" }}>
+                      <Icon name="sliders" size={18} /> إجراءات
+                    </h3>
                   </div>
                   <div class="action-list">
-                    <button disabled={!canWrite()} onClick={() => setAction('membership')}>
-                      تفعيل يدوي أو تمديد
-                      <small>لدفعة نقدية أو تعويض. يُسجَّل في سجل التفعيل.</small>
+                    <button class="act t-mint" disabled={!canWrite()} onClick={() => setAction('membership')}>
+                      <span class="act-ic">
+                        <Icon name="clock" size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>تفعيل يدوي أو تمديد</b>
+                        <small>لدفعة نقدية أو تعويض. يُسجَّل في سجل التفعيل.</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
-                    <button disabled={!canWrite()} onClick={() => setAction('rank')}>
-                      تغيير الرتبة
-                      <small>{p().rankManual ? 'الرتبة محددة يدوياً حالياً.' : 'تُحسب تلقائياً من مشترياته.'}</small>
+                    <button class="act t-amber" disabled={!canWrite()} onClick={() => setAction('rank')}>
+                      <span class="act-ic">
+                        <Icon name="rank" size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>تغيير الرتبة</b>
+                        <small>{p().rankManual ? 'الرتبة محددة يدوياً حالياً.' : 'تُحسب تلقائياً من مشترياته.'}</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
-                    <button disabled={!canWrite()} onClick={() => setAction('sponsor')}>
-                      نقل إلى راعٍ آخر
-                      <small>يغيّر من يربح من مشترياته القادمة فقط.</small>
+                    <button class="act t-navy" disabled={!canWrite()} onClick={() => setAction('sponsor')}>
+                      <span class="act-ic">
+                        <Icon name="network" size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>نقل إلى راعٍ آخر</b>
+                        <small>يغيّر من يربح من مشترياته القادمة فقط.</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
-                    <button disabled={!isSuper()} onClick={() => setAction('adjust')}>
-                      تعديل الرصيد
-                      <small>{isSuper() ? 'قيد يدوي في الدفتر مع سبب.' : 'للمشرف العام فقط.'}</small>
+                    <button class="act t-amber" disabled={!isSuper()} onClick={() => setAction('adjust')}>
+                      <span class="act-ic">
+                        <Icon name="coins" size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>تعديل الرصيد</b>
+                        <small>{isSuper() ? 'قيد يدوي في الدفتر مع سبب.' : 'للمشرف العام فقط.'}</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
-                    <button disabled={!canWrite()} onClick={() => setAction('edit')}>
-                      تعديل البيانات
-                      <small>الاسم، الهاتف، البريد، العنوان.</small>
+                    <button class="act t-navy" disabled={!canWrite()} onClick={() => setAction('edit')}>
+                      <span class="act-ic">
+                        <Icon name="edit" size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>تعديل البيانات</b>
+                        <small>الاسم، الهاتف، البريد، العنوان.</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
-                    <button disabled={!canWrite()} onClick={() => setAction('password')}>
-                      تعيين كلمة مرور جديدة
-                      <small>يُسجَّل خروجه من كل الأجهزة.</small>
+                    <button class="act t-navy" disabled={!canWrite()} onClick={() => setAction('password')}>
+                      <span class="act-ic">
+                        <Icon name="key" size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>تعيين كلمة مرور جديدة</b>
+                        <small>يُسجَّل خروجه من كل الأجهزة.</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
-                    <button disabled={!canWrite()} onClick={() => setAction('status')}>
-                      <span class={p().status === 'ACTIVE' ? 'danger' : ''}>{p().status === 'ACTIVE' ? 'إيقاف الحساب' : 'إعادة تفعيل الحساب'}</span>
-                      <small>{p().status === 'ACTIVE' ? 'لا يستطيع الدخول ولا يربح عمولات.' : 'يعود للدخول والربح.'}</small>
+                    <button class={`act ${p().status === 'ACTIVE' ? 't-coral' : 't-mint'}`} disabled={!canWrite()} onClick={() => setAction('status')}>
+                      <span class="act-ic">
+                        <Icon name={p().status === 'ACTIVE' ? 'power' : 'check'} size={20} />
+                      </span>
+                      <span class="act-tx">
+                        <b>{p().status === 'ACTIVE' ? 'إيقاف الحساب' : 'إعادة تفعيل الحساب'}</b>
+                        <small>{p().status === 'ACTIVE' ? 'لا يستطيع الدخول ولا يربح عمولات.' : 'يعود للدخول والربح.'}</small>
+                      </span>
+                      <Icon name="next" size={16} class="act-go" />
                     </button>
                   </div>
                 </aside>
