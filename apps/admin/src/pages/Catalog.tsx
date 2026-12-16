@@ -5,6 +5,7 @@ import { Empty, ErrorBox, Field, FormModal, Loading, Money, Pager, Search, Tabs,
 import { del, get, patch, post, upload } from '../lib/api';
 import { n } from '../lib/fmt';
 import { canWrite } from '../lib/session';
+import { CLOTHING_SIZES, colorName, PALETTE, SHOE_SIZES, swatch } from '../lib/colors';
 import type { Course, Page, Product } from '../lib/types';
 
 type Kind = 'courses' | 'products';
@@ -273,6 +274,85 @@ function ImagePicker(props: { purpose: 'course' | 'product'; images: string[]; o
   );
 }
 
+function OptionToggle(props: { label: string; hint?: string; on: boolean; set: (v: boolean) => void; children: JSX.Element }) {
+  return (
+    <div class="opt-box" classList={{ on: props.on }}>
+      <label class="check" style={{ 'min-height': '28px' }}>
+        <input type="checkbox" checked={props.on} onChange={(e) => props.set(e.currentTarget.checked)} />
+        <span>
+          {props.label}
+          <Show when={props.hint && props.on}>
+            <small class="faint" style={{ display: 'block' }}>{props.hint}</small>
+          </Show>
+        </span>
+      </label>
+      <Show when={props.on}>{props.children}</Show>
+    </div>
+  );
+}
+
+function ColorPicker(props: { values: string[]; onChange: (v: string[]) => void }) {
+  const [custom, setCustom] = createSignal('#2c4486');
+  const has = (c: string) => props.values.some((v) => swatch(v) === c);
+  const toggle = (c: string) => props.onChange(has(c) ? props.values.filter((v) => swatch(v) !== c) : [...props.values, c]);
+  return (
+    <div class="stack" style={{ '--gap': '10px' }}>
+      <div class="swatches" role="group" aria-label="الألوان">
+        <For each={PALETTE}>
+          {([hex, name]) => (
+            <button type="button" class="sw" aria-pressed={has(hex)} title={name} aria-label={name} style={{ '--c': hex }} onClick={() => toggle(hex)} />
+          )}
+        </For>
+      </div>
+      <div class="row" style={{ '--gap': '8px' }}>
+        <input type="color" class="color-input" value={custom()} onInput={(e) => setCustom(e.currentTarget.value)} aria-label="لون مخصص" />
+        <button type="button" class="btn btn-sm" disabled={has(custom())} onClick={() => toggle(custom())}>
+          أضف هذا اللون
+        </button>
+      </div>
+      <Show when={props.values.length} fallback={<small class="faint">اختر لونًا واحدًا على الأقل، أو ألغِ هذا الخيار.</small>}>
+        <div class="chips">
+          <For each={props.values}>
+            {(c) => (
+              <span class="chip">
+                <i class="dot" style={{ background: swatch(c) ?? 'transparent' }} />
+                <bdi>{colorName(c)}</bdi>
+                <button type="button" aria-label={`إزالة ${colorName(c)}`} onClick={() => props.onChange(props.values.filter((y) => y !== c))}>
+                  ×
+                </button>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/** Quick-pick sizes plus a free field for anything else. Keeps the preset order when saving. */
+function OptionPicker(props: { presets: string[]; values: string[]; onChange: (v: string[]) => void; placeholder: string }) {
+  const sorted = (v: string[]) => {
+    const rank = (x: string) => (props.presets.includes(x) ? props.presets.indexOf(x) : 1000);
+    return [...v].sort((a, b) => rank(a) - rank(b));
+  };
+  const toggle = (x: string) => props.onChange(sorted(props.values.includes(x) ? props.values.filter((y) => y !== x) : [...props.values, x]));
+  const extra = () => props.values.filter((x) => !props.presets.includes(x));
+  return (
+    <div class="stack" style={{ '--gap': '8px' }}>
+      <div class="size-grid" role="group">
+        <For each={props.presets}>
+          {(x) => (
+            <button type="button" class="size" aria-pressed={props.values.includes(x)} onClick={() => toggle(x)}>
+              {x}
+            </button>
+          )}
+        </For>
+      </div>
+      <ListInput values={extra()} onChange={(v) => props.onChange(sorted([...props.values.filter((x) => props.presets.includes(x)), ...v]))} placeholder={props.placeholder} />
+    </div>
+  );
+}
+
 function ListInput(props: { values: string[]; onChange: (v: string[]) => void; placeholder: string }) {
   const [v, setV] = createSignal('');
   const add = () => {
@@ -479,6 +559,9 @@ function ProductForm(props: { item: Product | null; onClose: () => void }) {
     published: it?.published ?? true,
   });
   const set = <K extends keyof ReturnType<typeof f>>(k: K, v: ReturnType<typeof f>[K]) => setF({ ...f(), [k]: v });
+  const [hasColors, setHasColors] = createSignal(false);
+  const [hasSizes, setHasSizes] = createSignal(false);
+  const [hasShoes, setHasShoes] = createSignal(false);
   return (
     <FormModal
       open
@@ -526,16 +609,17 @@ function ProductForm(props: { item: Product | null; onClose: () => void }) {
       <Field label="الصور (حتى 12)">
         <ImagePicker purpose="product" max={12} images={f().images} onChange={(v) => set('images', v)} />
       </Field>
-      <div class="grid-3">
-        <Field label="الألوان" hint="افصل بفاصلة أو Enter">
-          <ListInput values={f().colors} onChange={(v) => set('colors', v)} placeholder="أسود، أبيض" />
-        </Field>
-        <Field label="المقاسات">
-          <ListInput values={f().sizes} onChange={(v) => set('sizes', v)} placeholder="S، M، L" />
-        </Field>
-        <Field label="مقاسات الأحذية">
-          <ListInput values={f().shoeSizes} onChange={(v) => set('shoeSizes', v)} placeholder="40، 41، 42" />
-        </Field>
+      <div class="stack" style={{ '--gap': '10px' }}>
+        <div class="section-title" style={{ margin: 0 }}>خيارات المنتج (اختيارية)</div>
+        <OptionToggle label="هذا المنتج متوفر بعدة ألوان" hint="يختار الزبون اللون قبل الإضافة للسلة." on={f().colors.length > 0 || hasColors()} set={(v) => (setHasColors(v), !v && set('colors', []))}>
+          <ColorPicker values={f().colors} onChange={(v) => set('colors', v)} />
+        </OptionToggle>
+        <OptionToggle label="له مقاسات ملابس" on={f().sizes.length > 0 || hasSizes()} set={(v) => (setHasSizes(v), !v && set('sizes', []))}>
+          <OptionPicker presets={CLOTHING_SIZES} values={f().sizes} onChange={(v) => set('sizes', v)} placeholder="مقاس آخر، مثلًا 38 أو Free size" />
+        </OptionToggle>
+        <OptionToggle label="له مقاسات أحذية" on={f().shoeSizes.length > 0 || hasShoes()} set={(v) => (setHasShoes(v), !v && set('shoeSizes', []))}>
+          <OptionPicker presets={SHOE_SIZES} values={f().shoeSizes} onChange={(v) => set('shoeSizes', v)} placeholder="مقاس آخر، مثلًا 36.5" />
+        </OptionToggle>
       </div>
       <label class="check">
         <input type="checkbox" checked={f().published} onChange={(e) => set('published', e.currentTarget.checked)} />

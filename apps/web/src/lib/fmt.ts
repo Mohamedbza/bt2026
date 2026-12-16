@@ -38,6 +38,6 @@ export const categoryLabel = (c: string) => CATS[c]?.[lang()] ?? c;
 
 /** Colors are stored as ARGB hex ("ffffffff") by the legacy app, or as names. */
 export function colorSwatch(c: string): string | null {
-  const m = /^(?:0x)?([0-9a-f]{2})?([0-9a-f]{6})$/i.exec(c.trim());
+  const m = /^(?:#|0x)?([0-9a-f]{2})?([0-9a-f]{6})$/i.exec(c.trim());
   return m ? `#${m[2]}` : null;
 }

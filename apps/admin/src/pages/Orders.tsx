@@ -1,3 +1,4 @@
+import { colorName, swatch } from '../lib/colors';
 import { A, useSearchParams } from '@solidjs/router';
 import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/solid-query';
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js';
@@ -294,7 +295,20 @@ function OrderView(props: { id: string; onDecided: (id: string) => Promise<void>
                       </dd>
                       <Show when={o().color || o().size || o().shoeSize}>
                         <dt>الخيارات</dt>
-                        <dd>{[o().color && `اللون ${o().color}`, o().size && `المقاس ${o().size}`, o().shoeSize && `المقاس ${o().shoeSize}`].filter(Boolean).join('، ')}</dd>
+                        <dd class="row" style={{ '--gap': '10px' }}>
+                          <Show when={o().color}>
+                            <span class="row" style={{ '--gap': '6px' }}>
+                              <i class="dot" style={{ background: swatch(o().color!) ?? 'transparent' }} />
+                              <bdi>{colorName(o().color!)}</bdi>
+                            </span>
+                          </Show>
+                          <Show when={o().size}>
+                            <span>المقاس {o().size}</span>
+                          </Show>
+                          <Show when={o().shoeSize}>
+                            <span>مقاس الحذاء {o().shoeSize}</span>
+                          </Show>
+                        </dd>
                       </Show>
                       <Show when={o().shippingAddress}>
                         <dt>عنوان التوصيل</dt>
