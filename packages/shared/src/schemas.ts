@@ -183,4 +183,8 @@ export const auditQuerySchema = paginationSchema.extend({
   entityId: z.string().optional(),
   adminId: z.string().optional(),
 });
-export const uploadSignSchema = z.object({ purpose: z.enum(['receipt', 'avatar', 'product', 'course']) });
+export const uploadSignSchema = z.object({
+  purpose: z.enum(['receipt', 'avatar', 'product', 'course']),
+  contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+  size: z.number().int().positive().max(10 * 1024 * 1024),
+});

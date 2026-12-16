@@ -401,7 +401,7 @@ export class OrdersService {
       }),
       this.prisma.order.count({ where }),
     ]);
-    return page(items, total, q);
+    return page(await this.signReceipts(items), total, q);
   }
 
   async listAdmin(q: z.infer<typeof orderListQuerySchema>) {
@@ -429,7 +429,11 @@ export class OrdersService {
       }),
       this.prisma.order.count({ where }),
     ]);
-    return page(items, total, q);
+    return page(await this.signReceipts(items), total, q);
+  }
+
+  private signReceipts<T extends { receiptUrl: string }>(items: T[]) {
+    return Promise.all(items.map(async (o) => ({ ...o, receiptUrl: await this.uploads.viewUrl(o.receiptUrl) })));
   }
 
   async getAdmin(orderId: string) {
@@ -445,7 +449,7 @@ export class OrdersService {
       where: { checkoutId: o.checkoutId, id: { not: o.id } },
       select: { id: true, itemTitle: true, total: true, status: true },
     });
-    return { ...o, checkoutSiblings: siblings };
+    return { ...o, receiptUrl: await this.uploads.viewUrl(o.receiptUrl), checkoutSiblings: siblings };
   }
 }
 

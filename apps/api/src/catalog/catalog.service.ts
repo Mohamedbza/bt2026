@@ -6,6 +6,7 @@ import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { page, skipTake } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadsService } from '../uploads/uploads.service';
 
 /** Public course fields — contentUrl is deliberately excluded. */
 const COURSE_PUBLIC = {
@@ -37,6 +38,7 @@ export class CatalogService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly uploads: UploadsService,
   ) {}
 
   // ---------- courses ----------
@@ -182,6 +184,8 @@ export class CatalogService {
       select: { course: { select: { ...COURSE_PUBLIC, contentUrl: true } } },
     });
     if (!o?.course) throw new NotFoundException({ code: 'NOT_OWNED', message: 'You do not own this course' });
-    return o.course;
+    // R2-hosted courses: the video list with signed links (valid 6 h). Legacy external links: null.
+    const videos = await this.uploads.courseVideos(o.course.contentUrl);
+    return { ...o.course, videos };
   }
 }

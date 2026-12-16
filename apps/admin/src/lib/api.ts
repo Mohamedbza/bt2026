@@ -98,18 +98,22 @@ export async function logout() {
   clearSession();
 }
 
-/** Signed direct upload to Cloudinary. Returns the secure URL. */
+const MAX_UPLOAD = 10 * 1024 * 1024;
+
+/** Direct upload to Cloudflare R2 with a presigned PUT from the API. Returns the file's public URL. */
 export async function upload(file: File, purpose: 'product' | 'course' | 'avatar') {
-  const s = await post<Record<string, string | number>>('/admin/uploads/sign', { purpose });
-  if (file.size > Number(s.maxBytes)) throw new ApiError(400, 'FILE_TOO_LARGE', 'File too large');
-  const fd = new FormData();
-  fd.set('file', file);
-  for (const k of ['api_key', 'timestamp', 'signature', 'folder', 'allowed_formats'] as const) {
-    fd.set(k, String(k === 'api_key' ? s.apiKey : s[k]));
+  if (file.size > MAX_UPLOAD) throw new ApiError(400, 'FILE_TOO_LARGE', 'الملف أكبر من 10 ميغابايت');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new ApiError(400, 'INVALID_FILE_TYPE', 'الصيغ المقبولة: JPG، PNG، WEBP');
   }
-  const r = await fetch(String(s.uploadUrl), { method: 'POST', body: fd });
-  if (!r.ok) throw new ApiError(r.status, 'UPLOAD_FAILED', 'Upload failed');
-  return (await r.json()).secure_url as string;
+  const s = await post<{ uploadUrl: string; headers: Record<string, string>; url: string }>('/admin/uploads/sign', {
+    purpose,
+    contentType: file.type,
+    size: file.size,
+  });
+  const r = await fetch(s.uploadUrl, { method: 'PUT', headers: s.headers, body: file });
+  if (!r.ok) throw new ApiError(r.status, 'UPLOAD_FAILED', 'فشل رفع الملف');
+  return s.url;
 }
 
 

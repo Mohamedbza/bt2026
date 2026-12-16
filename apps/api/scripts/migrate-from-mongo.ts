@@ -51,6 +51,8 @@ async function main() {
   const outDir = resolve(process.argv.includes('--out') ? process.argv[process.argv.indexOf('--out') + 1]! : './migration-report');
   const mongoUri = process.env.MONGO_URI;
   const mongoDb = process.env.MONGO_DB ?? 'BusinessTitansDB';
+  // Owner accounts that stay active on both tracks forever (comma-separated member ids).
+  const alwaysActive = new Set((process.env.ALWAYS_ACTIVE_MEMBERS ?? '').split(',').map((x) => x.trim()).filter(Boolean));
   const honorUntil = process.env.HONOR_LEGACY_ACTIVATION_UNTIL ? new Date(process.env.HONOR_LEGACY_ACTIVATION_UNTIL) : null;
   if (honorUntil && Number.isNaN(honorUntil.getTime())) throw new Error('HONOR_LEGACY_ACTIVATION_UNTIL must be a date, e.g. 2027-01-31');
   if (!mongoUri) throw new Error('MONGO_URI is required');
@@ -235,6 +237,17 @@ async function main() {
       }
       await prisma.membership.create({ data: { userId: id, track, startsAt, expiresAt, source: 'MIGRATION', note: 'legacy activation' } });
     }
+  }
+
+  for (const id of alwaysActive) {
+    const c = clients.find((x) => String(x._id) === id);
+    if (!c) throw new Error(`ALWAYS_ACTIVE_MEMBERS: no member ${id}`);
+    for (const track of ['COURSE', 'PRODUCT'] as const) {
+      await prisma.membership.create({
+        data: { userId: id, track, startsAt: date(c.creationDate, now), expiresAt: new Date('2100-01-01T00:00:00Z'), source: 'MIGRATION', note: 'owner account: always active' },
+      });
+    }
+    issue('ALWAYS_ACTIVE', id, 'owner account: active on courses and products with no expiry');
   }
 
   // ---------------- 4. orders ----------------

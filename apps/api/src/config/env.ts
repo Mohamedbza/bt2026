@@ -17,9 +17,14 @@ const schema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   MAIL_FROM: z.string().default('Business Titans <no-reply@businesstitans.pro>'),
-  CLOUDINARY_CLOUD_NAME: z.string().optional(),
-  CLOUDINARY_API_KEY: z.string().optional(),
-  CLOUDINARY_API_SECRET: z.string().optional(),
+  /** Cloudflare R2. Without these, uploads are disabled (dev/tests accept any https URL). */
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  R2_PUBLIC_BUCKET: z.string().default('bt-media'),
+  R2_PRIVATE_BUCKET: z.string().default('bt-private'),
+  /** Public base URL of the public bucket (r2.dev URL or custom domain), no trailing slash. */
+  R2_PUBLIC_BASE_URL: z.string().url().optional(),
   EXPO_ACCESS_TOKEN: z.string().optional(),
   OUTBOX_INTERVAL_MS: z.coerce.number().int().positive().default(3000),
 });
