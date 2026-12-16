@@ -6,8 +6,7 @@
  * - Product.images: every image under bt-media/products/<code>/ (folder matched case-insensitively,
  *   natural sort like the old get_product_images.php). Products whose images are already set are left alone.
  * - Course.imageUrl: https://businesstitans.pro/<path> -> <R2_PUBLIC_BASE_URL>/<path> when that object exists.
- * - Course.contentUrl: https://businesstitans.pro/courses/<c>/list.php -> private folder URL
- *   https://<account>.r2.cloudflarestorage.com/<private bucket>/courses/<c>/ once its videos are in R2.
+ * Course videos are not moved: a course's contentUrl stays the link the buyer receives once the order is approved.
  * Safe to re-run.
  */
 import 'dotenv/config';
@@ -65,32 +64,20 @@ async function main() {
   const codes = new Set(products.map((p) => p.code.toLowerCase()));
   const orphanFolders = [...byFolder.keys()].filter((f) => !codes.has(f));
 
-  let courses = 0, contents = 0;
+  let courses = 0;
   const missing: string[] = [];
-  const privateBucket = need('R2_PRIVATE_BUCKET');
-  const privateBase = `https://${need('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com/${privateBucket}`;
-  const videoFolders = new Set(
-    (await listAll('courses/', privateBucket)).filter((k) => /\.mp4$/i.test(k)).map((k) => k.split('/')[1]!),
-  );
-  for (const c of await prisma.course.findMany({ select: { id: true, title: true, imageUrl: true, contentUrl: true } })) {
-    if (c.imageUrl.startsWith(LEGACY)) {
-      const key = decodeURIComponent(c.imageUrl.slice(LEGACY.length));
-      if (keySet.has(key)) {
-        await prisma.course.update({ where: { id: c.id }, data: { imageUrl: url(key) } });
-        courses++;
-      } else missing.push(`${c.title}: ${key}`);
-    }
-    const m = /^https:\/\/businesstitans\.pro\/courses\/([^/]+)\/list\.php$/.exec(c.contentUrl);
-    if (m && videoFolders.has(m[1]!)) {
-      await prisma.course.update({ where: { id: c.id }, data: { contentUrl: `${privateBase}/courses/${m[1]}/` } });
-      contents++;
-    }
+  for (const c of await prisma.course.findMany({ select: { id: true, title: true, imageUrl: true } })) {
+    if (!c.imageUrl.startsWith(LEGACY)) continue;
+    const key = decodeURIComponent(c.imageUrl.slice(LEGACY.length));
+    if (keySet.has(key)) {
+      await prisma.course.update({ where: { id: c.id }, data: { imageUrl: url(key) } });
+      courses++;
+    } else missing.push(`${c.title}: ${key}`);
   }
 
   console.log(`products linked ${linked}, already had images ${already}, without a folder ${products.length - linked - already}`);
   console.log(`image folders with no matching product: ${orphanFolders.length}${orphanFolders.length ? ` (${orphanFolders.slice(0, 15).join(', ')}${orphanFolders.length > 15 ? ', …' : ''})` : ''}`);
   console.log(`course covers moved ${courses}${missing.length ? `, not found in R2: ${missing.join('; ')}` : ''}`);
-  console.log(`course videos switched to R2 ${contents} (folders in R2: ${[...videoFolders].join(', ')})`);
   await prisma.$disconnect();
 }
 void main();
