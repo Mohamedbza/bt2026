@@ -415,7 +415,7 @@ export class OrdersService {
               { itemTitle: { contains: q.q, mode: 'insensitive' } },
               { user: { username: { contains: q.q, mode: 'insensitive' } } },
               { user: { phone: { contains: q.q } } },
-              { userId: q.q.toUpperCase() },
+              { userId: { equals: q.q.trim(), mode: 'insensitive' } },
             ],
           }
         : {}),

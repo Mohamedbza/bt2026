@@ -67,7 +67,7 @@ export class UsersService {
       ...(term
         ? {
             OR: [
-              { id: term.toUpperCase() },
+              { id: { equals: term, mode: 'insensitive' } },
               { phone: { contains: term.replace(/\s/g, '') } },
               { username: { contains: term, mode: 'insensitive' } },
               { email: { contains: term.toLowerCase() } },
@@ -123,10 +123,12 @@ export class UsersService {
   }
 
   async setSponsor(adminId: string, userId: string, sponsorId: string | null, reason: string) {
-    const sid = sponsorId?.toUpperCase() ?? null;
-    if (sid) {
-      const exists = await this.prisma.user.count({ where: { id: sid } });
-      if (!exists) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Sponsor not found' });
+    // Legacy member IDs are mixed-case (e.g. "TAHhew"): resolve whatever the admin typed to the stored ID.
+    let sid: string | null = null;
+    if (sponsorId?.trim()) {
+      const s = await this.prisma.user.findFirst({ where: { id: { equals: sponsorId.trim(), mode: 'insensitive' } }, select: { id: true } });
+      if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Sponsor not found' });
+      sid = s.id;
       if (await this.network.wouldCycle(userId, sid)) {
         throw new BadRequestException({ code: 'CYCLE', message: 'Sponsor is inside this member\'s downline' });
       }

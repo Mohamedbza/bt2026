@@ -62,7 +62,7 @@ export class NetworkService {
 
   /** Direct downline of a node, paginated, with each child's own direct/total counts (for a lazy tree UI). */
   async children(userId: string, skip: number, take: number, q?: string) {
-    const filter = q ? Prisma.sql`AND (lower(u."username") LIKE ${'%' + q.toLowerCase() + '%'} OR u."id" = ${q} OR u."phone" = ${q})` : Prisma.empty;
+    const filter = q ? Prisma.sql`AND (lower(u."username") LIKE ${'%' + q.toLowerCase() + '%'} OR lower(u."id") = ${q.toLowerCase()} OR u."phone" = ${q})` : Prisma.empty;
     const items = await this.prisma.$queryRaw<
       { id: string; username: string; rankCode: string; createdAt: Date; directCount: number; courseActive: boolean; productActive: boolean }[]
     >`
