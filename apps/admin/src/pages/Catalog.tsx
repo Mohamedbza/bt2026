@@ -107,7 +107,7 @@ export default function Catalog() {
                                   <div class="cell-title">{it.title}</div>
                                   <div class="cell-sub">
                                     {'code' in it ? <span class="ltr">{it.code}</span> : (it as Course).author}
-                                    {it.category ? `، ${it.category}` : ''}
+                                    {it.category ? `، ${PRODUCT_CATEGORIES.find(([k]) => k === it.category)?.[1] ?? it.category}` : ''}
                                   </div>
                                 </div>
                               </div>
@@ -369,6 +369,45 @@ function CourseForm(props: { item: Course | null; onClose: () => void }) {
 }
 
 /* ---------- product ---------- */
+/** Store categories (slugs the storefront translates and filters on). */
+const PRODUCT_CATEGORIES: [string, string][] = [
+  ['womenswear', 'ملابس نسائية'],
+  ['manswear', 'ملابس رجالية'],
+  ['accessories', 'إكسسوارات'],
+  ['electronics', 'إلكترونيات'],
+  ['electromenager', 'كهرومنزلي'],
+  ['furniture', 'أثاث'],
+  ['sports', 'رياضة'],
+  ['books', 'كتب'],
+];
+function CategoryField(props: { value: string; onChange: (v: string) => void }) {
+  const known = () => PRODUCT_CATEGORIES.some(([k]) => k === props.value);
+  const [other, setOther] = createSignal(!!props.value && !PRODUCT_CATEGORIES.some(([k]) => k === props.value));
+  return (
+    <Field label="التصنيف" hint={other() ? 'تصنيف جديد يظهر في المتجر كما تكتبه.' : undefined}>
+      <select
+        class="select"
+        required={!other()}
+        value={other() ? '__other' : known() ? props.value : ''}
+        onChange={(e) => {
+          const v = e.currentTarget.value;
+          setOther(v === '__other');
+          props.onChange(v === '__other' ? '' : v);
+        }}
+      >
+        <option value="" disabled>
+          اختر التصنيف
+        </option>
+        <For each={PRODUCT_CATEGORIES}>{([k, label]) => <option value={k}>{label}</option>}</For>
+        <option value="__other">أخرى…</option>
+      </select>
+      <Show when={other()}>
+        <input class="input" required placeholder="اسم التصنيف" value={props.value} onInput={(e) => props.onChange(e.currentTarget.value.trim())} />
+      </Show>
+    </Field>
+  );
+}
+
 function ProductForm(props: { item: Product | null; onClose: () => void }) {
   const save = useSave('products', props.item?.id);
   const it = props.item;
@@ -414,9 +453,7 @@ function ProductForm(props: { item: Product | null; onClose: () => void }) {
         <Field label="العنوان">
           <input class="input" required minLength={2} value={f().title} onInput={(e) => set('title', e.currentTarget.value)} />
         </Field>
-        <Field label="التصنيف">
-          <input class="input" required value={f().category} onInput={(e) => set('category', e.currentTarget.value)} />
-        </Field>
+        <CategoryField value={f().category} onChange={(v) => set('category', v)} />
       </div>
       <Field label="الوصف">
         <textarea class="textarea" required value={f().description} onInput={(e) => set('description', e.currentTarget.value)} />
