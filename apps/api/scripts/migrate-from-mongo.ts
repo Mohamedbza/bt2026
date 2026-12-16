@@ -51,6 +51,8 @@ async function main() {
   const outDir = resolve(process.argv.includes('--out') ? process.argv[process.argv.indexOf('--out') + 1]! : './migration-report');
   const mongoUri = process.env.MONGO_URI;
   const mongoDb = process.env.MONGO_DB ?? 'BusinessTitansDB';
+  const honorUntil = process.env.HONOR_LEGACY_ACTIVATION_UNTIL ? new Date(process.env.HONOR_LEGACY_ACTIVATION_UNTIL) : null;
+  if (honorUntil && Number.isNaN(honorUntil.getTime())) throw new Error('HONOR_LEGACY_ACTIVATION_UNTIL must be a date, e.g. 2027-01-31');
   if (!mongoUri) throw new Error('MONGO_URI is required');
 
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
@@ -79,6 +81,36 @@ async function main() {
   const phones = new Map<string, string>();
   const emails = new Set<string>();
   const sorted = [...clients].sort((a, b) => date(a.creationDate, now).getTime() - date(b.creationDate, now).getTime());
+
+  // Members deleted from Mongo but still referenced (as sponsor, buyer or withdrawer) come back as
+  // DISABLED placeholders: their downline stays grouped and their order/withdrawal history is kept.
+  // Disabled members never earn, so this changes no one's balance. Their own sponsor is unknown
+  // (sponsors' children lists were cleaned too), so they sit at the root.
+  const refs = new Map<string, { kids: number; orders: number; withdrawals: number; first: Date }>();
+  const ref = (id: string, kind: 'kids' | 'orders' | 'withdrawals', at: Date) => {
+    if (!id || ids.has(id)) return;
+    const r = refs.get(id) ?? { kids: 0, orders: 0, withdrawals: 0, first: at };
+    r[kind]++;
+    if (at < r.first) r.first = at;
+    refs.set(id, r);
+  };
+  for (const c of clients) if (c.father && String(c.father) !== String(c._id)) ref(String(c.father), 'kids', date(c.creationDate, now));
+  for (const r of courseReqs) ref(str(r.clientId), 'orders', date(r.createdAt, now));
+  for (const w of withdrawals) ref(str(w.clientId), 'withdrawals', date(w.createdAt, now));
+  for (const [id, r] of refs) {
+    await prisma.user.create({
+      data: {
+        id,
+        username: `عضو محذوف (${id})`,
+        phone: `deleted-${id}`,
+        passwordHash: '!',
+        status: 'DISABLED',
+        createdAt: r.first,
+      },
+    });
+    ids.add(id);
+    issue('DELETED_MEMBER_PLACEHOLDER', id, `deleted from Mongo but referenced by ${r.kids} members, ${r.orders} course orders, ${r.withdrawals} withdrawals; recreated as a disabled placeholder at the root`);
+  }
 
   for (const c of sorted) {
     const id = String(c._id);
@@ -194,7 +226,13 @@ async function main() {
     ] as const) {
       if (!start && !active) continue;
       const startsAt = date(start, date(c.creationDate, now));
-      const expiresAt = date(end, new Date(startsAt.getTime() + 365 * DAY));
+      let expiresAt = date(end, new Date(startsAt.getTime() + 365 * DAY));
+      // The old system never ran its expiry, so members it still flags active kept earning after
+      // their 365 days. HONOR_LEGACY_ACTIVATION_UNTIL keeps those members active up to that date.
+      if (honorUntil && active === true && expiresAt < honorUntil) {
+        issue('ACTIVATION_HONORED', id, `${track} activation expired ${expiresAt.toISOString().slice(0, 10)} but legacy still active; kept active until ${honorUntil.toISOString().slice(0, 10)}`);
+        expiresAt = honorUntil;
+      }
       await prisma.membership.create({ data: { userId: id, track, startsAt, expiresAt, source: 'MIGRATION', note: 'legacy activation' } });
     }
   }
@@ -358,7 +396,7 @@ async function main() {
   let totalLegacy = 0;
   let totalNew = 0;
   for (const u of users) {
-    const c = legacyById.get(u.id)!;
+    const c: Doc = legacyById.get(u.id) ?? {}; // placeholders for deleted members have no legacy doc
     const legacyEarnings = int(c.earnings);
     const earned = s(u.id, 'COMMISSION_DIRECT') + s(u.id, 'COMMISSION_UPLINE');
     totalLegacy += legacyEarnings;
