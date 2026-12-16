@@ -222,6 +222,9 @@ export class OrdersService {
       drafts,
       grantsMembership: order.activationFee > 0,
       buyerActiveOnTrack: membership[order.track].active,
+      alreadyOwned: alreadyOwned > 0,
+      chainRows,
+      expiries,
     };
   }
 
@@ -229,7 +232,28 @@ export class OrdersService {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Order not found' });
     const p = await this.plan(this.prisma, order, new Date());
-    const names = await this.prisma.user.findMany({ where: { id: { in: p.drafts.map((d) => d.userId) } }, select: { id: true, username: true } });
+    const now = new Date();
+    const names = new Map(
+      (await this.prisma.user.findMany({ where: { id: { in: p.chainRows.map((c) => c.id) } }, select: { id: true, username: true, rankCode: true } })).map((u) => [u.id, u]),
+    );
+    const paid = new Map(p.drafts.map((d) => [`${d.userId}:${d.level}`, d]));
+    // Whole upline with the reason each member is (not) paid, so support can answer "why didn't I earn?"
+    const upline = p.chainRows.map((c) => {
+      const d = paid.get(`${c.id}:${c.level}`);
+      const exp = p.expiries.get(c.id)?.[order.track];
+      const reason = d
+        ? null
+        : p.alreadyOwned
+          ? 'ALREADY_OWNED'
+          : c.status !== 'ACTIVE'
+            ? 'DISABLED'
+            : c.tier === 'FREE'
+              ? 'FREE_RANK'
+              : !exp || exp <= now
+                ? 'NOT_ACTIVE'
+                : 'NO_RATE';
+      return { userId: c.id, username: names.get(c.id)?.username, rankCode: names.get(c.id)?.rankCode, level: c.level, amount: d?.amount ?? 0, rateBp: d?.rateBp ?? 0, reason };
+    });
     return {
       order,
       rankChange: p.rankChange,
@@ -238,7 +262,8 @@ export class OrdersService {
         !p.grantsMembership && !p.buyerActiveOnTrack
           ? 'Buyer is not active on this track and this order carries no activation fee: buyer will not be activated.'
           : null,
-      commissions: p.drafts.map((d) => ({ ...d, username: names.find((n) => n.id === d.userId)?.username })),
+      commissions: p.drafts.map((d) => ({ ...d, username: names.get(d.userId)?.username })),
+      upline,
       totalCommissions: p.drafts.reduce((s, d) => s + d.amount, 0),
     };
   }
@@ -412,7 +437,7 @@ export class OrdersService {
       where: { id: orderId },
       include: {
         user: { select: { id: true, username: true, phone: true, rankCode: true, sponsorId: true } },
-        ledger: { select: { userId: true, amount: true, level: true, rateBp: true, type: true } },
+        ledger: { select: { userId: true, amount: true, level: true, rateBp: true, type: true, user: { select: { username: true, rankCode: true } } }, orderBy: { level: "asc" } },
       },
     });
     if (!o) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Order not found' });

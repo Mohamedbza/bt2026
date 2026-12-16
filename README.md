@@ -4,8 +4,9 @@ E-commerce (courses + products) with a unilevel MLM commission plan.
 
 ```
 apps/api         NestJS 11 + Prisma + PostgreSQL   (done)
-apps/admin       SolidJS admin dashboard           (next)
-apps/mobile      Expo React Native app             (after admin)
+apps/admin       SolidJS admin dashboard (Arabic, RTL) (done)
+apps/store       online store                      (next)
+apps/mobile      Expo React Native app             (last)
 packages/shared  business rules, zod schemas, money utils
 ```
 
@@ -20,6 +21,13 @@ cd apps/api
 npx prisma migrate deploy
 pnpm admin:create -- superadmin you@mail.dz "a-long-password"
 pnpm dev                                    # http://localhost:3000, docs at /docs
+```
+
+Admin dashboard (API must be running):
+
+```bash
+pnpm --filter @bt/admin dev                 # http://127.0.0.1:5173 (proxies /v1 to :3000)
+pnpm --filter @bt/api seed:dev              # optional demo data, created through the API
 ```
 
 Tests: `pnpm test` (engine unit tests) and `pnpm test:e2e` (full API against a real Postgres test DB).

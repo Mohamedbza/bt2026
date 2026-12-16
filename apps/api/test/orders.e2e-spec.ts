@@ -164,4 +164,18 @@ describe('orders, pricing & commissions (e2e)', () => {
     expect(p.body.totalCommissions).toBe(a.body.totalCommissions);
     expect(p.body.commissions.map((c: any) => c.amount)).toEqual([1000, 360, 280]);
   });
+
+  it('preview explains every upline member, paid or skipped', async () => {
+    await makeChain(4, 'C', { 1: { rank: 'FREE' }, 2: { active: ['PRODUCT'], expired: ['COURSE'] } });
+    await makeUser({ id: 'B', sponsorId: 'C4' });
+    const c = await makeCourse(4000);
+    const id = (await buy('B', [{ track: 'COURSE', courseId: c.id }])).body.orders[0].id;
+    const p = await http(app).get(`/v1/admin/orders/${id}/preview`).set('authorization', `Bearer ${admin}`).expect(200);
+    expect(p.body.upline.map((m: any) => [m.userId, m.level, m.amount, m.reason])).toEqual([
+      ['C4', 1, 1000, null],
+      ['C3', 2, 360, null],
+      ['C2', 3, 0, 'NOT_ACTIVE'],
+      ['C1', 4, 0, 'FREE_RANK'],
+    ]);
+  });
 });

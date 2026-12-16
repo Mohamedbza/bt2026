@@ -13,7 +13,8 @@
     "prisma:migrate": "prisma migrate dev",
     "admin:create": "ts-node --transpile-only scripts/create-admin.ts",
     "test:e2e": "jest --config test/jest-e2e.json --runInBand",
-    "migrate:mongo": "ts-node --transpile-only scripts/migrate-from-mongo.ts"
+    "migrate:mongo": "ts-node --transpile-only scripts/migrate-from-mongo.ts",
+    "seed:dev": "ts-node --transpile-only scripts/seed-dev.ts"
   },
   "dependencies": {
     "@bt/shared": "workspace:*",
