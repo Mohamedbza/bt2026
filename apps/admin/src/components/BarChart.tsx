@@ -88,7 +88,7 @@ export default function BarChart(props: {
             );
           }}
         </For>
-        <line x1={PAD.side} x2={W - PAD.side} y1={PAD.top + innerH} y2={PAD.top + innerH} stroke="#c5ccc8" />
+        <line x1={PAD.side} x2={W - PAD.side} y1={PAD.top + innerH} y2={PAD.top + innerH} stroke="var(--line-2)" />
       </svg>
       <Show when={hover() !== null && props.rows[hover()!]}>
         {(row) => (

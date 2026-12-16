@@ -16,6 +16,17 @@ export const useDashboard = () =>
     refetchInterval: 60_000,
   }));
 
+const I = (d: string) => () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d={d} />
+  </svg>
+);
+const IconHome = I('M3 11.5 12 4l9 7.5M5 10v10h14V10');
+const IconOrders = I('M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6');
+const IconCash = I('M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 10v4M18 10v4');
+const IconPeople = I('M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.2a6.5 6.5 0 0 1 3.5 5.8');
+const IconMore = I('M4 7h16M4 12h16M4 17h16');
+
 export default function Shell(props: RouteSectionProps) {
   return (
     <>
@@ -61,6 +72,9 @@ function Layout(props: { children: any }) {
   return (
     <div class="app">
       <aside class={`sidebar ${open() ? 'open' : ''}`} aria-label="القائمة الرئيسية">
+        <button type="button" class="btn btn-ghost sidebar-close" onClick={() => setOpen(false)} aria-label="إغلاق القائمة">
+          ✕
+        </button>
         <div class="brand">
           <div class="brand-mark ltr">BT</div>
           <div>
@@ -106,11 +120,36 @@ function Layout(props: { children: any }) {
         </div>
       </aside>
       <main class="main">
-        <button class="btn btn-sm menu-toggle" style={{ 'margin-bottom': '12px' }} onClick={() => setOpen(!open())} aria-expanded={open()}>
-          القائمة
-        </button>
         <Suspense fallback={<Loading rows={6} />}>{props.children}</Suspense>
       </main>
+      <nav class="bottomnav" aria-label="التنقل السريع">
+        <A href="/" end activeClass="active">
+          <IconHome />
+          الرئيسية
+        </A>
+        <A href="/orders" activeClass="active">
+          <IconOrders />
+          الطلبات
+          <Show when={pendingOrders()}>
+            <span class="badge num">{pendingOrders()}</span>
+          </Show>
+        </A>
+        <A href="/withdrawals" activeClass="active">
+          <IconCash />
+          السحوبات
+          <Show when={openWithdrawals()}>
+            <span class="badge num">{openWithdrawals()}</span>
+          </Show>
+        </A>
+        <A href="/members" activeClass="active">
+          <IconPeople />
+          الأعضاء
+        </A>
+        <button type="button" class={open() ? 'active' : ''} onClick={() => setOpen(true)} aria-expanded={open()}>
+          <IconMore />
+          المزيد
+        </button>
+      </nav>
     </div>
   );
 }

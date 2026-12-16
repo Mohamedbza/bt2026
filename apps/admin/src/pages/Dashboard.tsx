@@ -111,7 +111,7 @@ export default function Dashboard() {
                           عرض الأرقام كجدول
                         </summary>
                         <div class="table-wrap">
-                          <table class="table">
+                          <table class="table keep">
                             <thead>
                               <tr>
                                 <th>الشهر</th>
@@ -147,7 +147,7 @@ export default function Dashboard() {
                       <h2>الأكثر ربحاً خلال 30 يوماً</h2>
                     </div>
                     <Show when={d().topEarners30d.length} fallback={<div class="empty">لم تُوزَّع عمولات خلال الشهر الأخير.</div>}>
-                      <table class="table">
+                      <table class="table keep">
                         <tbody>
                           <For each={d().topEarners30d}>
                             {(u, i) => (

@@ -23,6 +23,11 @@ const REJECT_REASONS = [
 ];
 const PAGE_SIZE = 30;
 
+/** Desktop shows the queue and the open order side by side; phones show one at a time. */
+const wideQuery = window.matchMedia('(min-width: 1024px)');
+const [wide, setWide] = createSignal(wideQuery.matches);
+wideQuery.addEventListener('change', (e) => setWide(e.matches));
+
 /** Ignore shortcuts while typing, in dialogs, or with modifier keys. */
 const typing = (e: KeyboardEvent) =>
   e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && !!e.target.closest('input, textarea, select, dialog'));
@@ -48,8 +53,9 @@ export default function Orders() {
   }));
 
   const items = () => list.data?.items ?? [];
-  const selectedId = () => params.id ?? items()[0]?.id;
-  const select = (id: string | undefined) => setParams({ id }, { replace: true });
+  const selectedId = () => params.id ?? (wide() ? items()[0]?.id : undefined);
+  // on phones each opened order is a history entry, so the system back button returns to the list
+  const select = (id: string | undefined) => setParams({ id }, { replace: wide() || !id });
 
   // keyboard: J / ↓ next, K / ↑ previous, R reject
   const [rejecting, setRejecting] = createSignal(false);
@@ -122,6 +128,7 @@ export default function Orders() {
             }
           >
             <div class="triage">
+              <Show when={wide() || !selectedId()}>
               <div class="panel">
                 <nav class="queue" aria-label="قائمة الطلبات">
                   <For each={items()}>
@@ -141,12 +148,20 @@ export default function Orders() {
                   </For>
                 </nav>
                 <Pager page={page()} pageSize={PAGE_SIZE} total={list.data!.total} onPage={(p) => setParams({ page: p, id: undefined })} />
-                <p class="faint small" style={{ padding: '10px 16px' }}>
+                <p class="faint small kbd-hint" style={{ padding: '10px 16px' }}>
                   تنقّل بالأسهم أو <kbd>J</kbd> <kbd>K</kbd>
                 </p>
               </div>
+              </Show>
               <Show when={selectedId()} keyed>
-                {(id) => <OrderView id={id} onDecided={afterDecision} rejecting={rejecting()} setRejecting={setRejecting} />}
+                {(id) => (
+                  <div>
+                    <button type="button" class="btn btn-ghost btn-sm back" onClick={() => history.length > 1 && params.id ? history.back() : select(undefined)}>
+                      → كل الطلبات ({n(list.data!.total)})
+                    </button>
+                    <OrderView id={id} onDecided={afterDecision} rejecting={rejecting()} setRejecting={setRejecting} />
+                  </div>
+                )}
               </Show>
             </div>
           </Show>
@@ -342,7 +357,7 @@ function OrderView(props: { id: string; onDecided: (id: string) => Promise<void>
                     <button class="btn btn-danger btn-lg" disabled={busy()} onClick={() => props.setRejecting(true)}>
                       ارفض <kbd>R</kbd>
                     </button>
-                    <span class="faint small grow" style={{ 'text-align': 'end' }}>
+                    <span class="faint small grow note" style={{ 'text-align': 'end' }}>
                       الموافقة نهائية: تُقيَّد العمولات في أرصدة الأعضاء فوراً.
                     </span>
                   </div>

@@ -5,6 +5,7 @@ import { lazy } from 'solid-js';
 import { ApiError } from './lib/api';
 import Shell from './components/Shell';
 import './styles.css';
+import { startCardTables } from './lib/cardTables';
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -47,3 +48,4 @@ render(
   ),
   document.getElementById('root')!,
 );
+startCardTables();
