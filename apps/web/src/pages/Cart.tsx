@@ -85,7 +85,7 @@ export default function Cart() {
           when={cart().length}
           fallback={
             <Empty text={t('cart.empty')}>
-              <A href="/shop" class="btn btn-buy">
+              <A href="/" class="btn btn-buy">
                 {t('cart.empty.cta')}
               </A>
             </Empty>

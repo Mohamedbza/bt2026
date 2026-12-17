@@ -94,7 +94,7 @@ export default function ProductPage() {
 
   return (
     <div class="container">
-      <A href="/shop" class="back-link">
+      <A href="/" class="back-link">
         <IBack size={18} class="flip" /> {t('nav.shop')}
       </A>
       <Show when={!p.error} fallback={<ErrorBox error={p.error} retry={refetch} />}>
@@ -122,7 +122,7 @@ export default function ProductPage() {
 
               <div class="pd-info">
                 <div style={{ display: 'grid', gap: '6px' }}>
-                  <A href={`/shop?category=${encodeURIComponent(x().category)}`} class="muted" style={{ 'font-size': '14px' }}>
+                  <A href={`/?category=${encodeURIComponent(x().category)}`} class="muted" style={{ 'font-size': '14px' }}>
                     {categoryLabel(x().category)}
                   </A>
                   <h1>{productTitle(x())}</h1>

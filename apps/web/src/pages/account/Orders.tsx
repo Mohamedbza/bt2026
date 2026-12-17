@@ -30,7 +30,7 @@ export default function Orders() {
             when={r()!.items.length}
             fallback={
               <Empty text={t('orders.empty')}>
-                <A href="/shop" class="btn btn-buy btn-sm">{t('cart.empty.cta')}</A>
+                <A href="/" class="btn btn-buy btn-sm">{t('cart.empty.cta')}</A>
               </Empty>
             }
           >

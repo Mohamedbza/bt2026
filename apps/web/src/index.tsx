@@ -4,9 +4,8 @@ import { lazy, Show, type JSX } from 'solid-js';
 import './styles.css';
 import { Layout } from './components/Layout';
 import { loggedIn } from './lib/api';
-import Home from './pages/Home';
 
-const Shop = lazy(() => import('./pages/Shop'));
+import Shop from './pages/Shop';
 const ProductPage = lazy(() => import('./pages/Product'));
 const Courses = lazy(() => import('./pages/Courses'));
 const CoursePage = lazy(() => import('./pages/Course'));
@@ -26,6 +25,12 @@ const Notifications = lazy(() => import('./pages/account/Notifications'));
 const Profile = lazy(() => import('./pages/account/Profile'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
+/** Old /shop links (and their ?q= / ?category= filters) now live at the root. */
+function ShopRedirect() {
+  const loc = useLocation();
+  return <Navigate href={`/${loc.search}`} />;
+}
+
 function Private(p: { children?: JSX.Element }) {
   const loc = useLocation();
   return (
@@ -38,8 +43,8 @@ function Private(p: { children?: JSX.Element }) {
 render(
   () => (
     <Router root={Layout}>
-      <Route path="/" component={Home} />
-      <Route path="/shop" component={Shop} />
+      <Route path="/" component={Shop} />
+      <Route path="/shop" component={ShopRedirect} />
       <Route path="/p/:code" component={ProductPage} />
       <Route path="/courses" component={Courses} />
       <Route path="/courses/:id" component={CoursePage} />

@@ -3,7 +3,7 @@ import { createEffect, createSignal, Show, type JSX } from 'solid-js';
 import { t, lang, setLang } from '../lib/i18n';
 import { cartCount } from '../lib/cart';
 import { loggedIn } from '../lib/api';
-import { ICart, ICourse, IHome, ISearch, IShop, IUser } from './icons';
+import { ICart, ICourse, ISearch, IShop, IUser } from './icons';
 import { Toaster } from './ui';
 
 function SearchBox() {
@@ -11,7 +11,7 @@ function SearchBox() {
   const loc = useLocation();
   const [params] = useSearchParams();
   const [q, setQ] = createSignal('');
-  createEffect(() => setQ(loc.pathname === '/shop' ? String(params.q ?? '') : ''));
+  createEffect(() => setQ(loc.pathname === '/' ? String(params.q ?? '') : ''));
   return (
     <form
       class="search"
@@ -19,7 +19,7 @@ function SearchBox() {
       onSubmit={(e) => {
         e.preventDefault();
         const v = q().trim();
-        nav(v ? `/shop?q=${encodeURIComponent(v)}` : '/shop');
+        nav(v ? `/?q=${encodeURIComponent(v)}` : '/');
       }}
     >
       <ISearch size={18} />
@@ -47,7 +47,7 @@ export function Layout(p: { children?: JSX.Element }) {
             <span>Business Titans</span>
           </A>
           <nav class="top-nav" aria-label="main">
-            <A href="/shop" classList={{ active: on('/shop') || on('/p/') }}>
+            <A href="/" classList={{ active: on('/') || on('/p/') }}>
               {t('nav.shop')}
             </A>
             <A href="/courses" classList={{ active: on('/courses') }}>
@@ -84,11 +84,7 @@ export function Layout(p: { children?: JSX.Element }) {
         </div>
       </footer>
       <nav class="tabbar" aria-label="tabs">
-        <A href="/" classList={{ active: on('/') }}>
-          <IHome />
-          {t('nav.home')}
-        </A>
-        <A href="/shop" classList={{ active: on('/shop') || on('/p/') }}>
+        <A href="/" classList={{ active: on('/') || on('/p/') }}>
           <IShop />
           {t('nav.shop')}
         </A>
