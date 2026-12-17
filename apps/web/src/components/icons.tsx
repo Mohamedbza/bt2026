@@ -125,3 +125,57 @@ export const ITruck = svg(() =>
   </>,
 );
 export const ILogout = svg(() => <path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10" />);
+
+/* ---- category icons (same subjects as the mobile app's Material icons) ---- */
+export const IGrid = svg(() => (
+  <>
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+  </>
+));
+export const IHanger = svg(() => (
+  <>
+    <path d="M12 9.5V8.6a1.9 1.9 0 1 0-1.9-1.9" />
+    <path d="M12 9.5 3.6 15.4a1 1 0 0 0 .6 1.8h15.6a1 1 0 0 0 .6-1.8z" />
+  </>
+));
+export const IWatch = svg(() => (
+  <>
+    <circle cx="12" cy="12" r="5.5" />
+    <path d="M12 9.8V12l1.4 1.2M9 7.2 9.6 3h4.8l.6 4.2M9 16.8l.6 4.2h4.8l.6-4.2" />
+  </>
+));
+export const IBottle = svg(() => (
+  <>
+    <path d="M10 3h4v3h-4z" />
+    <path d="M9 9a3 3 0 0 1 3-3 3 3 0 0 1 3 3v10a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2z" />
+    <path d="M9 13h6" />
+  </>
+));
+export const IChair = svg(() => (
+  <>
+    <path d="M7 11V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v6" />
+    <path d="M5 11h14v4H5zM7 15v6M17 15v6" />
+  </>
+));
+export const IWasher = svg(() => (
+  <>
+    <rect x="4" y="3" width="16" height="18" rx="2" />
+    <circle cx="12" cy="13" r="4.5" />
+    <path d="M7.5 6.5h.01M10.5 6.5h.01" />
+  </>
+));
+export const IPhone = svg(() => (
+  <>
+    <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" />
+    <path d="M11 18.5h2" />
+  </>
+));
+export const IBall = svg(() => (
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="m12 7.5 4.3 3.1-1.6 5H9.3l-1.6-5zM12 3v4.5M21 10.6l-4.7 0M17.8 19.4l-3.1-3.8M6.2 19.4l3.1-3.8M3 10.6h4.7" />
+  </>
+));

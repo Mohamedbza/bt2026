@@ -23,16 +23,16 @@ export const productHasDescription = (p: Pick<Product, 'title' | 'description' |
   return !!d && d !== '-' && !CODE.test(d) && d !== productTitle(p);
 };
 
-/** Category slugs from the legacy app -> labels. Unknown categories show as-is. */
+/** Category slugs -> labels, as the mobile app shows them (`books` is the app's cosmetics shelf). Unknown categories show as-is. */
 const CATS: Record<string, { ar: string; fr: string }> = {
   womenswear: { ar: 'ملابس نسائية', fr: 'Mode femme' },
   manswear: { ar: 'ملابس رجالية', fr: 'Mode homme' },
   accessories: { ar: 'إكسسوارات', fr: 'Accessoires' },
   electronics: { ar: 'إلكترونيات', fr: 'Électronique' },
-  electromenager: { ar: 'كهرومنزلي', fr: 'Électroménager' },
+  electromenager: { ar: 'أجهزة كهرومنزلية', fr: 'Électroménager' },
   furniture: { ar: 'أثاث', fr: 'Mobilier' },
   sports: { ar: 'رياضة', fr: 'Sport' },
-  books: { ar: 'كتب', fr: 'Livres' },
+  books: { ar: 'مواد تجميل', fr: 'Cosmétiques' },
 };
 export const categoryLabel = (c: string) => CATS[c]?.[lang()] ?? c;
 
