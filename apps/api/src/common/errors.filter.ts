@@ -16,9 +16,19 @@ export class ErrorsFilter implements ExceptionFilter {
       return res.status(status).json({ code: obj.code ?? httpCode(status), message: obj.message ?? err.message, ...pick(obj) });
     }
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
-      if (err.code === 'P2002') return res.status(409).json({ code: 'CONFLICT', message: 'Already exists', target: err.meta?.target });
+      if (err.code === 'P2002') {
+        const target = String(err.meta?.target ?? '');
+        if (target.includes('phone')) return res.status(409).json({ code: 'PHONE_TAKEN', message: 'Phone already registered', issues: [{ path: ['phone'], message: 'Phone already registered' }] });
+        if (target.includes('email')) return res.status(409).json({ code: 'EMAIL_TAKEN', message: 'Email already registered', issues: [{ path: ['email'], message: 'Email already registered' }] });
+        return res.status(409).json({ code: 'CONFLICT', message: 'Already exists', target: err.meta?.target });
+      }
       if (err.code === 'P2025') return res.status(404).json({ code: 'NOT_FOUND', message: 'Not found' });
       if (err.code === 'P2003') return res.status(409).json({ code: 'REFERENCE_ERROR', message: 'Related record missing or in use' });
+    }
+    // body-parser errors (too large, bad encoding) carry their own 4xx status.
+    const st = (err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode;
+    if (typeof st === 'number' && st >= 400 && st < 500) {
+      return res.status(st).json({ code: st === 413 ? 'PAYLOAD_TOO_LARGE' : httpCode(st), message: st === 413 ? 'Request too large' : 'Bad request' });
     }
     this.log.error(err instanceof Error ? err.stack : String(err));
     return res.status(500).json({ code: 'INTERNAL', message: 'Something went wrong' });

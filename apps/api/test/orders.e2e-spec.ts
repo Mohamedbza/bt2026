@@ -19,9 +19,10 @@ describe('orders, pricing & commissions (e2e)', () => {
     admin = await adminToken(app, await makeAdmin());
   });
 
+  let receipts = 0;
   async function buy(userId: string, items: unknown[], status = 201) {
     const t = await userToken(app, userId);
-    return http(app).post('/v1/me/orders').set('authorization', `Bearer ${t}`).send({ items, receiptUrl: RECEIPT, shippingAddress: 'Alger' }).expect(status);
+    return http(app).post('/v1/me/orders').set('authorization', `Bearer ${t}`).send({ items, receiptUrl: `${RECEIPT}?n=${++receipts}`, shippingAddress: 'Alger' }).expect(status);
   }
   const approve = (id: string) => http(app).post(`/v1/admin/orders/${id}/approve`).set('authorization', `Bearer ${admin}`);
 
@@ -177,5 +178,49 @@ describe('orders, pricing & commissions (e2e)', () => {
       ['C2', 3, 0, 'NOT_ACTIVE'],
       ['C1', 4, 0, 'FREE_RANK'],
     ]);
+  });
+
+  it('activation fee cannot be skipped by cancelling the order that carries it', async () => {
+    const [top] = await makeChain(1);
+    await makeUser({ id: 'F', sponsorId: top });
+    const c1 = await makeCourse(20000);
+    const c2 = await makeCourse(15000);
+    const o1 = (await buy('F', [{ track: 'COURSE', courseId: c1.id }])).body.orders[0];
+    const o2 = (await buy('F', [{ track: 'COURSE', courseId: c2.id }])).body.orders[0];
+    expect([o1.activationFee, o2.activationFee]).toEqual([3000, 0]);
+    // Approving the fee-free order first is refused.
+    await approve(o2.id).expect(409).expect((r) => expect(r.body.code).toBe('ACTIVATION_FEE_UNPAID'));
+    // Cancelling the fee order moves the fee onto the other pending order.
+    const t = await userToken(app, 'F');
+    await http(app).post(`/v1/me/orders/${o1.id}/cancel`).set('authorization', `Bearer ${t}`).expect(204);
+    const moved = await prisma.order.findUniqueOrThrow({ where: { id: o2.id } });
+    expect([moved.activationFee, moved.total]).toEqual([3000, 18000]);
+    await approve(o2.id).expect(200);
+    const me = await http(app).get('/v1/me').set('authorization', `Bearer ${t}`).expect(200);
+    expect(me.body.memberships.COURSE.active).toBe(true);
+  });
+
+  it('one receipt pays for one checkout (double-tap and reuse are refused)', async () => {
+    await makeUser({ id: 'D' });
+    await makeUser({ id: 'E' });
+    const p = await makeProduct(2000);
+    const send = async (userId: string) =>
+      http(app).post('/v1/me/orders').set('authorization', `Bearer ${await userToken(app, userId)}`)
+        .send({ items: [{ track: 'PRODUCT', productId: p.id }], receiptUrl: 'https://res.example.com/same.png', shippingAddress: 'Alger' });
+    const [a, b] = await Promise.all([send('D'), send('D')]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect((await send('E')).body.code).toBe('RECEIPT_REUSED');
+    expect(await prisma.order.count({ where: { userId: 'D' } })).toBe(1);
+  });
+
+  it('parallel approvals sharing an upline do not deadlock', async () => {
+    const chain = await makeChain(6);
+    const buyers = await Promise.all(Array.from({ length: 10 }, (_, i) => makeUser({ id: `PB${i}`, sponsorId: chain[chain.length - 1], active: ['COURSE'] })));
+    const c = await makeCourse(5000);
+    const orders = [] as string[];
+    for (const b of buyers) orders.push((await buy(b.id, [{ track: 'COURSE', courseId: c.id }])).body.orders[0].id);
+    const res = await Promise.all(orders.map((id) => approve(id)));
+    expect(res.map((r) => `${r.status} ${r.body.code ?? ""}`)).toEqual(orders.map(() => "200 "));
+    expect(await prisma.$queryRaw`SELECT 1 FROM "User" u LEFT JOIN "LedgerEntry" l ON l."userId" = u."id" GROUP BY u."id" HAVING u."balance" <> COALESCE(SUM(l."amount"), 0)`).toEqual([]);
   });
 });

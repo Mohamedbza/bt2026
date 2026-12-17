@@ -140,18 +140,22 @@ export class AuthService {
       where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
     });
-    if (!row || row.attempts >= RESET_MAX_ATTEMPTS) throw fail();
+    if (!row) throw fail();
+    // Spend one attempt BEFORE comparing, atomically: parallel guesses cannot exceed the limit.
+    const claimed = await this.prisma.passwordResetCode.updateMany({
+      where: { id: row.id, usedAt: null, attempts: { lt: RESET_MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
+      data: { attempts: { increment: 1 } },
+    });
+    if (!claimed.count) throw fail();
     const a = Buffer.from(row.codeHash);
     const b = Buffer.from(sha256(`${user.id}:${code}`));
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
-      await this.prisma.passwordResetCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
-      throw fail();
-    }
+    if (a.length !== b.length || !timingSafeEqual(a, b)) throw fail();
     const hash = await hashPassword(newPassword);
-    await this.prisma.$transaction([
-      this.prisma.passwordResetCode.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
-      this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: hash } }),
-    ]);
+    await this.prisma.$transaction(async (tx) => {
+      const used = await tx.passwordResetCode.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
+      if (!used.count) throw fail();
+      await tx.user.update({ where: { id: user.id }, data: { passwordHash: hash } });
+    });
     await this.tokens.revokeAll('user', user.id);
   }
 

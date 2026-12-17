@@ -21,10 +21,11 @@ const PRODUCT_PUBLIC = {
 
 function orderBy(sort: CatalogQuery['sort']) {
   switch (sort) {
-    case 'price_asc': return [{ price: 'asc' as const }, { createdAt: 'desc' as const }];
-    case 'price_desc': return [{ price: 'desc' as const }, { createdAt: 'desc' as const }];
-    case 'rating': return [{ rating: 'desc' as const }, { createdAt: 'desc' as const }];
-    default: return [{ createdAt: 'desc' as const }];
+    // id last: rows with equal values (e.g. migrated rows sharing one date) keep a stable order across pages.
+    case 'price_asc': return [{ price: 'asc' as const }, { createdAt: 'desc' as const }, { id: 'asc' as const }];
+    case 'price_desc': return [{ price: 'desc' as const }, { createdAt: 'desc' as const }, { id: 'asc' as const }];
+    case 'rating': return [{ rating: 'desc' as const }, { createdAt: 'desc' as const }, { id: 'asc' as const }];
+    default: return [{ createdAt: 'desc' as const }, { id: 'asc' as const }];
   }
 }
 

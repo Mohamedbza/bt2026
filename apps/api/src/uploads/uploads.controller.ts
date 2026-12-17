@@ -10,9 +10,9 @@ export class UploadsController {
   constructor(private readonly uploads: UploadsService) {}
 
   @UserRoute() @Post('uploads/sign')
-  signUser(@ZBody(uploadSignSchema) b: z.infer<typeof uploadSignSchema>) {
+  signUser(@ZBody(uploadSignSchema) b: z.infer<typeof uploadSignSchema>, @Principal() p: AuthPrincipal) {
     if (b.purpose !== 'receipt' && b.purpose !== 'avatar') throw new ForbiddenException();
-    return this.uploads.sign(b.purpose, b.contentType, b.size);
+    return this.uploads.sign(b.purpose, b.contentType, b.size, p.id);
   }
 
   @AdminRoute('SUPER_ADMIN', 'ADMIN') @Post('admin/uploads/sign')

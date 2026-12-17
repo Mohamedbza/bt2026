@@ -38,7 +38,17 @@ export function env(): Env {
   if (!parsed.success) {
     throw new Error('Invalid environment:\n' + parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n'));
   }
-  cached = parsed.data;
+  const e = parsed.data;
+  if (e.NODE_ENV === 'production') {
+    // Without R2, upload checks fall back to "any https URL" (dev only); without real secrets, tokens are forgeable.
+    const missing = (['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_PUBLIC_BASE_URL'] as const).filter((k) => !e[k]);
+    if (missing.length) throw new Error(`Production needs uploads configured: ${missing.join(', ')}`);
+    for (const k of ['JWT_ACCESS_SECRET'] as const) {
+      const v = (e as Record<string, unknown>)[k];
+      if (typeof v === 'string' && v.length < 32) throw new Error(`${k} must be at least 32 random characters in production`);
+    }
+  }
+  cached = e;
   return cached;
 }
 /** For tests. */

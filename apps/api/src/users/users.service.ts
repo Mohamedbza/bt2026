@@ -45,7 +45,7 @@ export class UsersService {
   }
 
   async updateProfile(userId: string, data: z.infer<typeof updateProfileSchema>) {
-    if (data.avatarUrl) this.uploads.assertOwnedUrl(data.avatarUrl, 'avatar');
+    if (data.avatarUrl) this.uploads.assertOwnedUrl(data.avatarUrl, 'avatar', userId);
     await this.prisma.user.update({ where: { id: userId }, data });
     return this.profile(userId);
   }
@@ -78,7 +78,7 @@ export class UsersService {
     const [items, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         ...skipTake(q),
         select: {
           ...PROFILE_SELECT,
@@ -129,11 +129,14 @@ export class UsersService {
       const s = await this.prisma.user.findFirst({ where: { id: { equals: sponsorId.trim(), mode: 'insensitive' } }, select: { id: true } });
       if (!s) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Sponsor not found' });
       sid = s.id;
-      if (await this.network.wouldCycle(userId, sid)) {
-        throw new BadRequestException({ code: 'CYCLE', message: 'Sponsor is inside this member\'s downline' });
-      }
     }
     return this.prisma.$transaction(async (tx) => {
+      // One tree change at a time: two crossed changes (A under B, B under A) checked in
+      // parallel would each pass the cycle check.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sponsor-tree'))`;
+      if (sid && (await this.network.wouldCycle(userId, sid, tx))) {
+        throw new BadRequestException({ code: 'CYCLE', message: "Sponsor is inside this member's downline" });
+      }
       const before = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { sponsorId: true } });
       await tx.user.update({ where: { id: userId }, data: { sponsorId: sid } });
       await this.audit.log(tx, { adminId, action: 'user.sponsor', entity: 'User', entityId: userId, before, after: { sponsorId: sid, reason } });

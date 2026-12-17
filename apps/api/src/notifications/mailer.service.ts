@@ -11,9 +11,12 @@ export class MailerService {
 
   async send(to: string, subject: string, text: string) {
     const e = env();
-    if (e.NODE_ENV === 'test' || !e.SMTP_HOST) {
+    if (e.NODE_ENV === 'test') {
       this.sent.push({ to, subject, text });
-      if (e.NODE_ENV !== 'test') this.log.warn(`SMTP not configured; mail to ${to} not sent`);
+      return;
+    }
+    if (!e.SMTP_HOST) {
+      this.log.warn(`SMTP not configured; mail "${subject}" not sent`);
       return;
     }
     this.transport ??= nodemailer.createTransport({

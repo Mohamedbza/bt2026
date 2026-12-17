@@ -82,7 +82,7 @@ export class WithdrawalsService {
       const w = await tx.withdrawal.findUniqueOrThrow({ where: { id } });
       await after?.(tx, w);
       await this.audit.log(tx, { adminId, action: `withdrawal.${to.toLowerCase()}`, entity: 'Withdrawal', entityId: id, after: { amount: w.amount, ...extra } });
-      return this.toAdmin(w);
+      return this.toAdmin(w, true);
     });
   }
 
@@ -132,19 +132,19 @@ export class WithdrawalsService {
     return page(items.map((w) => this.toUser(w)), total, q);
   }
 
-  async listAdmin(q: z.infer<typeof withdrawalListQuerySchema>) {
+  async listAdmin(q: z.infer<typeof withdrawalListQuerySchema>, revealBank = false) {
     const where = { ...(q.status ? { status: q.status } : {}), ...(q.userId ? { userId: q.userId } : {}) };
     const [items, total, sums] = await Promise.all([
       this.prisma.withdrawal.findMany({
         where,
-        orderBy: { createdAt: q.status === 'PENDING' ? 'asc' : 'desc' },
+        orderBy: [{ createdAt: q.status === 'PENDING' ? 'asc' : 'desc' }, { id: 'asc' }],
         ...skipTake(q),
         include: { user: { select: { id: true, username: true, phone: true } } },
       }),
       this.prisma.withdrawal.count({ where }),
       this.prisma.withdrawal.aggregate({ where, _sum: { amount: true } }),
     ]);
-    return { ...page(items.map((w) => this.toAdmin(w)), total, q), totalAmount: sums._sum.amount ?? 0 };
+    return { ...page(items.map((w) => this.toAdmin(w, revealBank)), total, q), totalAmount: sums._sum.amount ?? 0 };
   }
 
   /** Bank-transfer batch export for APPROVED withdrawals (CSV). */
@@ -154,7 +154,12 @@ export class WithdrawalsService {
       orderBy: { createdAt: 'asc' },
       include: { user: { select: { id: true, phone: true } } },
     });
-    const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
+    // Quote every cell, and defuse cells a spreadsheet would run as a formula (member-typed names).
+    const esc = (s: string | number) => {
+      let v = String(s);
+      if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+      return `"${v.replace(/"/g, '""')}"`;
+    };
     const lines = [['id', 'memberId', 'phone', 'fullName', 'ripNumber', 'ripKey', 'amount', 'requestedAt'].join(',')];
     for (const w of rows) {
       lines.push([w.id, w.user.id, w.user.phone, w.fullName, decrypt(w.ripNumberEnc), decrypt(w.ripKeyEnc), w.amount, w.createdAt.toISOString()].map(esc).join(','));
@@ -168,8 +173,11 @@ export class WithdrawalsService {
     return { ...rest, ripNumberMasked: '•••• ' + rip.slice(-4) };
   }
 
-  private toAdmin<T extends Withdrawal>(w: T) {
+  private toAdmin<T extends Withdrawal>(w: T, revealBank: boolean) {
     const { ripNumberEnc, ripKeyEnc, ...rest } = w;
-    return { ...rest, ripNumber: decrypt(ripNumberEnc), ripKey: decrypt(ripKeyEnc) };
+    const rip = decrypt(ripNumberEnc);
+    return revealBank
+      ? { ...rest, ripNumber: rip, ripKey: decrypt(ripKeyEnc) }
+      : { ...rest, ripNumber: '•••• ' + rip.slice(-4), ripKey: '••' };
   }
 }

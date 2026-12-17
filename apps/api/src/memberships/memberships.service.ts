@@ -11,12 +11,27 @@ export class MembershipsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Current expiry per track (null = never active / expired), for one user. */
+  /**
+   * Per track: active now, and when it ends. An early renewal is stored as a period starting at
+   * the current expiry, so the end date follows the chain of back-to-back periods from now.
+   */
   async status(userId: string, now = new Date(), db: Tx | PrismaService = this.prisma) {
-    const rows = await db.membership.groupBy({ by: ['track'], where: { userId, startsAt: { lte: now } }, _max: { expiresAt: true } });
-    const exp = (t: Track) => rows.find((r) => r.track === t)?._max.expiresAt ?? null;
+    const rows = await db.membership.findMany({
+      where: { userId, expiresAt: { gt: now } },
+      select: { track: true, startsAt: true, expiresAt: true },
+      orderBy: { startsAt: 'asc' },
+    });
+    const past = await db.membership.groupBy({ by: ['track'], where: { userId, expiresAt: { lte: now } }, _max: { expiresAt: true } });
     const out = (t: Track) => {
-      const e = exp(t);
-      return { active: !!e && e > now, expiresAt: e };
+      const mine = rows.filter((r) => r.track === t);
+      let end: Date | undefined;
+      for (const r of mine) {
+        const reach: Date = end ?? now;
+        if (r.startsAt <= reach && (!end || r.expiresAt > end)) end = r.expiresAt;
+      }
+      if (end) return { active: true, expiresAt: end };
+      // Not active: show the last expiry (or none).
+      return { active: false, expiresAt: past.find((r) => r.track === t)?._max.expiresAt ?? null };
     };
     return { COURSE: out('COURSE'), PRODUCT: out('PRODUCT') };
   }

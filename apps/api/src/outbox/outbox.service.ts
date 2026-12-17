@@ -38,42 +38,84 @@ export class OutboxService implements OnModuleInit, OnApplicationShutdown {
 
   onModuleInit() {
     if (env().NODE_ENV === 'test') return; // tests call drain() explicitly
-    this.timer = setInterval(() => void this.drain(), env().OUTBOX_INTERVAL_MS);
+    // Never let a delivery problem (or a DB blip) escape the timer: an unhandled rejection kills Node.
+    this.timer = setInterval(() => {
+      this.drain().catch((e) => this.log.error(`drain failed: ${String(e)}`));
+    }, env().OUTBOX_INTERVAL_MS);
   }
   onApplicationShutdown() {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Process pending events until none are left (or batch limit). Returns processed count. */
-  async drain(maxBatches = 20): Promise<number> {
+  /** Delay before retry n (1-based): 30 s, 2 min, 8 min, 32 min, then dead. */
+  static backoffMs(attempt: number) {
+    return 30_000 * 4 ** Math.max(0, attempt - 1);
+  }
+
+  /**
+   * Deliver due events, each in its own transaction so one bad event cannot abort the others.
+   * A failure is recorded in a separate statement (attempts + 1, next try later); after
+   * MAX_ATTEMPTS the event stays unprocessed as a dead letter (see deadLetters()).
+   * Returns the number of events delivered.
+   */
+  async drain(maxEvents = 400): Promise<number> {
     if (this.running) return 0;
     this.running = true;
-    let done = 0;
+    let delivered = 0;
     try {
-      for (let b = 0; b < maxBatches; b++) {
-        const n = await this.prisma.$transaction(async (tx) => {
-          const rows = await tx.$queryRaw<{ id: string; type: string; payload: unknown; attempts: number }[]>`
-            SELECT "id", "type", "payload", "attempts" FROM "OutboxEvent"
-            WHERE "processedAt" IS NULL AND "attempts" < ${MAX_ATTEMPTS}
-            ORDER BY "createdAt" LIMIT 20 FOR UPDATE SKIP LOCKED`;
-          for (const r of rows) {
-            try {
-              await this.handle(tx, r.type, r.payload);
-              await tx.outboxEvent.update({ where: { id: r.id }, data: { processedAt: new Date(), attempts: { increment: 1 } } });
-            } catch (e) {
-              this.log.warn(`event ${r.id} failed: ${String(e)}`);
-              await tx.outboxEvent.update({ where: { id: r.id }, data: { attempts: { increment: 1 }, lastError: String(e).slice(0, 500) } });
-            }
-          }
-          return rows.length;
-        }, { timeout: 60_000 });
-        done += n;
-        if (n === 0) break;
+      for (let i = 0; i < maxEvents; i++) {
+        let picked: { id: string; attempts: number } | undefined;
+        try {
+          const ok = await this.prisma.$transaction(async (tx) => {
+            const [r] = await tx.$queryRaw<{ id: string; type: string; payload: unknown; attempts: number }[]>`
+              SELECT "id", "type", "payload", "attempts" FROM "OutboxEvent"
+              WHERE "processedAt" IS NULL AND "attempts" < ${MAX_ATTEMPTS} AND "nextAttemptAt" <= now()
+              ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED`;
+            if (!r) return false;
+            picked = r;
+            await this.handle(tx, r.type, r.payload);
+            await tx.outboxEvent.update({
+              where: { id: r.id },
+              data: {
+                processedAt: new Date(),
+                attempts: { increment: 1 },
+                // Emails can carry one-time codes: keep no copy once delivered.
+                ...(r.type === 'email' ? { payload: { ...(r.payload as object), text: '[delivered]' } } : {}),
+              },
+            });
+            return true;
+          }, { timeout: 60_000 });
+          if (!ok) break;
+          delivered++;
+        } catch (e) {
+          if (!picked) throw e; // could not even read the queue: let the caller log it
+          const attempts = picked.attempts + 1;
+          this.log.warn(`event ${picked.id} failed (attempt ${attempts}/${MAX_ATTEMPTS}): ${String(e)}`);
+          if (attempts >= MAX_ATTEMPTS) this.log.error(`event ${picked.id} is dead after ${attempts} attempts`);
+          await this.prisma.outboxEvent.update({
+            where: { id: picked.id },
+            data: {
+              attempts,
+              lastError: String(e).slice(0, 500),
+              nextAttemptAt: new Date(Date.now() + OutboxService.backoffMs(attempts)),
+            },
+          });
+        }
       }
     } finally {
       this.running = false;
     }
-    return done;
+    return delivered;
+  }
+
+  /** Events that ran out of attempts (for the admin / monitoring). */
+  deadLetters() {
+    return this.prisma.outboxEvent.findMany({
+      where: { processedAt: null, attempts: { gte: MAX_ATTEMPTS } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { id: true, type: true, attempts: true, lastError: true, createdAt: true },
+    });
   }
 
   private async handle(tx: Tx, type: string, payload: any) {

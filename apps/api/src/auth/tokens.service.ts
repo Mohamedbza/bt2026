@@ -11,6 +11,9 @@ export interface TokenPair {
   expiresIn: string;
 }
 
+/** A rotated refresh token presented again within this window is a retry, not theft. */
+const REUSE_GRACE_MS = 30_000;
+
 @Injectable()
 export class TokensService {
   constructor(
@@ -19,19 +22,30 @@ export class TokensService {
   ) {}
 
   async issue(kind: 'user' | 'admin', id: string, role?: AdminRole): Promise<TokenPair> {
+    const { tokenId: _id, ...pair } = await this.create(kind, id, role);
+    return pair;
+  }
+
+  private async create(kind: 'user' | 'admin', id: string, role?: AdminRole, familyId?: string): Promise<TokenPair & { tokenId: string }> {
     const accessToken = await this.jwt.signAsync({ sub: id, kind, ...(role ? { role } : {}) });
     const refreshToken = randomToken();
-    await this.prisma.refreshToken.create({
+    const row = await this.prisma.refreshToken.create({
       data: {
         tokenHash: sha256(refreshToken),
+        ...(familyId ? { familyId } : {}),
         expiresAt: new Date(Date.now() + env().REFRESH_TTL_DAYS * 86_400_000),
         ...(kind === 'user' ? { userId: id } : { adminId: id }),
       },
     });
-    return { accessToken, refreshToken, expiresIn: env().JWT_ACCESS_TTL };
+    return { accessToken, refreshToken, expiresIn: env().JWT_ACCESS_TTL, tokenId: row.id };
   }
 
-  /** Rotate: old token is revoked; presenting an already-revoked token revokes the whole family (theft detection). */
+  /**
+   * Rotate: the old token is revoked and replaced. Presenting an already-rotated token again:
+   *  - within REUSE_GRACE_MS (two requests raced, or the response was lost on a weak network):
+   *    a new token in the same family is issued, nobody is signed out;
+   *  - later: treated as theft, the whole family (that one login) is revoked; other devices stay signed in.
+   */
   async rotate(kind: 'user' | 'admin', refreshToken: string): Promise<TokenPair> {
     const row = await this.prisma.refreshToken.findUnique({
       where: { tokenHash: sha256(refreshToken) },
@@ -40,7 +54,12 @@ export class TokensService {
     const owner = kind === 'user' ? row?.userId : row?.adminId;
     if (!row || !owner) throw new UnauthorizedException({ code: 'INVALID_REFRESH', message: 'Invalid session' });
     if (row.revokedAt) {
-      await this.revokeAll(kind, owner);
+      const graceful = row.replacedById && Date.now() - row.revokedAt.getTime() < REUSE_GRACE_MS;
+      if (graceful && row.expiresAt > new Date()) {
+        const { tokenId: _t, ...pair } = await this.create(kind, owner, row.admin?.role, row.familyId);
+        return pair;
+      }
+      await this.prisma.refreshToken.updateMany({ where: { familyId: row.familyId, revokedAt: null }, data: { revokedAt: new Date() } });
       throw new UnauthorizedException({ code: 'INVALID_REFRESH', message: 'Session revoked' });
     }
     if (row.expiresAt < new Date()) throw new UnauthorizedException({ code: 'INVALID_REFRESH', message: 'Session expired' });
@@ -52,7 +71,9 @@ export class TokensService {
       data: { revokedAt: new Date() },
     });
     if (count === 0) throw new UnauthorizedException({ code: 'INVALID_REFRESH', message: 'Session already used' });
-    return this.issue(kind, owner, row.admin?.role);
+    const { tokenId, ...pair } = await this.create(kind, owner, row.admin?.role, row.familyId);
+    await this.prisma.refreshToken.update({ where: { id: row.id }, data: { replacedById: tokenId } });
+    return pair;
   }
 
   async revoke(refreshToken: string) {

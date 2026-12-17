@@ -35,9 +35,9 @@ export class NetworkService {
   }
 
   /** Would setting sponsor(userId) = sponsorId create a cycle? (sponsorId is in userId's downline) */
-  async wouldCycle(userId: string, sponsorId: string): Promise<boolean> {
+  async wouldCycle(userId: string, sponsorId: string, db: Tx | PrismaService = this.prisma): Promise<boolean> {
     if (userId === sponsorId) return true;
-    const chain = await this.upline(this.prisma, sponsorId);
+    const chain = await this.upline(db as Tx, sponsorId);
     return chain.some((c) => c.id === userId);
   }
 
@@ -62,7 +62,7 @@ export class NetworkService {
 
   /** Direct downline of a node, paginated, with each child's own direct/total counts (for a lazy tree UI). */
   async children(userId: string, skip: number, take: number, q?: string) {
-    const filter = q ? Prisma.sql`AND (lower(u."username") LIKE ${'%' + q.toLowerCase() + '%'} OR lower(u."id") = ${q.toLowerCase()} OR u."phone" = ${q})` : Prisma.empty;
+    const filter = q ? Prisma.sql`AND (lower(u."username") LIKE ${'%' + likeEscape(q.toLowerCase()) + '%'} OR lower(u."id") = ${q.toLowerCase()} OR u."phone" = ${q})` : Prisma.empty;
     const items = await this.prisma.$queryRaw<
       { id: string; username: string; rankCode: string; createdAt: Date; directCount: number; courseActive: boolean; productActive: boolean }[]
     >`
@@ -72,10 +72,13 @@ export class NetworkService {
         EXISTS (SELECT 1 FROM "Membership" m WHERE m."userId" = u."id" AND m."track" = 'PRODUCT' AND m."expiresAt" > now()) AS "productActive"
       FROM "User" u
       WHERE u."sponsorId" = ${userId} ${filter}
-      ORDER BY u."createdAt" DESC
+      ORDER BY u."createdAt" DESC, u."id"
       OFFSET ${skip} LIMIT ${take}`;
     const [countRow] = await this.prisma.$queryRaw<{ total: number }[]>`
       SELECT COUNT(*)::int AS total FROM "User" u WHERE u."sponsorId" = ${userId} ${filter}`;
     return { items, total: countRow?.total ?? 0 };
   }
 }
+
+/** Escape LIKE wildcards so a search for "50%" or "a_b" matches literally. */
+const likeEscape = (v: string) => v.replace(/[\\%_]/g, (c) => '\\' + c);

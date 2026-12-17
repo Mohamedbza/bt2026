@@ -53,7 +53,11 @@ export class UploadsService {
     return { s3: this.client, c };
   }
 
-  async sign(purpose: UploadPurpose, contentType: string, size: number) {
+  /**
+   * Presigned PUT. Member uploads go under a folder named after the member (ownerId), so a
+   * checkout or profile can only use files that member uploaded.
+   */
+  async sign(purpose: UploadPurpose, contentType: string, size: number, ownerId?: string) {
     const { s3, c } = this.s3();
     const types = purpose === 'receipt' ? RECEIPT_TYPES : IMAGE_TYPES;
     const ext = types[contentType];
@@ -62,7 +66,7 @@ export class UploadsService {
     const isPrivate = purpose === 'receipt';
     const bucket = isPrivate ? c.privateBucket : c.publicBucket;
     const d = new Date();
-    const key = `${FOLDERS[purpose]}/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}.${ext}`;
+    const key = `${FOLDERS[purpose]}/${ownerId ? `${ownerId}/` : ''}${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}.${ext}`;
     const uploadUrl = await getSignedUrl(
       s3,
       new PutObjectCommand({
@@ -83,8 +87,11 @@ export class UploadsService {
     };
   }
 
-  /** Throws unless url points at our bucket and folder for this purpose. Without R2 configured (dev/tests): any https URL. */
-  assertOwnedUrl(url: string, purpose: UploadPurpose) {
+  /**
+   * Throws unless url points at our bucket and folder for this purpose (and, with ownerId, that
+   * member's own folder). Without R2 configured (dev/tests): any https URL.
+   */
+  assertOwnedUrl(url: string, purpose: UploadPurpose, ownerId?: string) {
     let u: URL;
     try {
       u = new URL(url);
@@ -95,7 +102,8 @@ export class UploadsService {
     const c = this.cfg();
     if (!c) return;
     const base = purpose === 'receipt' ? `${c.endpoint}/${c.privateBucket}` : c.publicBase;
-    if (!url.startsWith(`${base}/${FOLDERS[purpose]}/`) || url.includes('..')) {
+    const folder = `${base}/${FOLDERS[purpose]}/${ownerId ? `${ownerId}/` : ''}`;
+    if (!url.startsWith(folder) || url.includes('..')) {
       throw new BadRequestException({ code: 'INVALID_UPLOAD', message: 'File must be uploaded through the app' });
     }
   }

@@ -31,11 +31,17 @@ export class LedgerService {
     for (const e of entries) {
       if (!Number.isSafeInteger(e.amount) || e.amount === 0) throw new Error(`Invalid ledger amount ${e.amount}`);
     }
-    // Duplicate idempotency key → unique violation → whole transaction rolls back.
-    await tx.ledgerEntry.createMany({ data: entries });
-
     const deltas = new Map<string, number>();
     for (const e of entries) deltas.set(e.userId, (deltas.get(e.userId) ?? 0) + e.amount);
+
+    // Lock the affected users in a fixed order BEFORE anything touches them (the ledger insert's
+    // foreign-key checks lock them too). Two approvals paying the same uplines otherwise lock
+    // those rows in different orders and deadlock.
+    const ids = [...deltas.keys()].sort();
+    await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR UPDATE`;
+
+    // Duplicate idempotency key → unique violation → whole transaction rolls back.
+    await tx.ledgerEntry.createMany({ data: entries });
 
     // One UPDATE for all affected users.
     const rows = [...deltas].map(([id, d]) => Prisma.sql`(${id}, ${d}::int)`);

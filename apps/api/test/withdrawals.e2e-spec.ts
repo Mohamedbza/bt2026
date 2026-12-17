@@ -81,4 +81,16 @@ describe('withdrawals (e2e)', () => {
     expect(csv.text).toContain(BANK.ripNumber);
     expect(csv.text.split('\n')).toHaveLength(2);
   });
+
+  it('read-only admins see bank details masked; CSV cells cannot run formulas', async () => {
+    await http(app).post('/v1/me/withdrawals').set('authorization', `Bearer ${user}`).send({ ...BANK, fullName: '=HYPERLINK("x")', amount: 1500 }).expect(201);
+    const viewer = await adminToken(app, await makeAdmin('VIEWER', 'viewer1'));
+    const list = await http(app).get('/v1/admin/withdrawals').set('authorization', `Bearer ${viewer}`).expect(200);
+    expect(list.body.items[0].ripNumber).toBe('•••• 7890');
+    expect(list.body.items[0].ripKey).toBe('••');
+    const id = list.body.items[0].id;
+    await act(id, 'approve').expect(201);
+    const csv = await http(app).get('/v1/admin/withdrawals/export.csv').set('authorization', `Bearer ${admin}`).expect(200);
+    expect(csv.text).toContain(`"'=HYPERLINK(""x"")"`);
+  });
 });

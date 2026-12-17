@@ -44,13 +44,20 @@ describe('auth & access control (e2e)', () => {
     expect(r.body.user.rankCode).toBe('FREE');
   });
 
-  it('rotates refresh tokens and detects reuse', async () => {
+  it('rotates refresh tokens: a quick retry is tolerated, later reuse revokes only that login', async () => {
     const u = await makeUser({ id: 'R' });
     const login = await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'password123' }).expect(200);
+    const other = await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'password123' }).expect(200);
     const r1 = login.body.refreshToken;
     const r2 = (await http(app).post('/v1/auth/refresh').send({ refreshToken: r1 }).expect(200)).body.refreshToken;
-    await http(app).post('/v1/auth/refresh').send({ refreshToken: r1 }).expect(401); // reuse → family revoked
+    // Retry within the grace window (lost response / two requests racing): no sign-out.
+    await http(app).post('/v1/auth/refresh').send({ refreshToken: r1 }).expect(200);
+    // Reuse after the window: theft → that login's family is revoked.
+    await prisma.refreshToken.updateMany({ where: { revokedAt: { not: null } }, data: { revokedAt: new Date(Date.now() - 120_000) } });
+    await http(app).post('/v1/auth/refresh').send({ refreshToken: r1 }).expect(401);
     await http(app).post('/v1/auth/refresh').send({ refreshToken: r2 }).expect(401);
+    // The other device stays signed in.
+    await http(app).post('/v1/auth/refresh').send({ refreshToken: other.body.refreshToken }).expect(200);
   });
 
   it('upgrades legacy bcrypt hashes on login', async () => {
@@ -143,5 +150,16 @@ describe('auth & access control (e2e)', () => {
     expect((await prisma.user.findUniqueOrThrow({ where: { id: 'L' } })).rankManual).toBe(true);
     await http(app).delete('/v1/admin/ranks/LEADER').set('authorization', `Bearer ${t}`).expect(409); // in use
     await http(app).delete('/v1/admin/ranks/GOLD').set('authorization', `Bearer ${t}`).expect(400); // built-in
+  });
+
+  it('a bad outbox event is retried later and does not block the others', async () => {
+    await makeUser({ id: 'N' });
+    await prisma.outboxEvent.create({ data: { type: 'notify', payload: { userIds: ['missing-user'], title: 't', message: 'm' } } });
+    await prisma.outboxEvent.create({ data: { type: 'notify', payload: { userIds: ['N'], title: 'hello', message: 'm' } } });
+    await drain(app);
+    expect(await prisma.notification.count({ where: { userId: 'N' } })).toBe(1);
+    const bad = await prisma.outboxEvent.findFirstOrThrow({ where: { processedAt: null } });
+    expect(bad.attempts).toBe(1);
+    expect(bad.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
   });
 });

@@ -124,11 +124,23 @@ export class OrdersService {
 
   /** Create one order per cart line, all sharing one receipt (the member paid the total in one transfer). */
   async checkout(userId: string, input: { items: CartItem[]; receiptUrl: string; shippingAddress?: string }) {
-    this.uploads.assertOwnedUrl(input.receiptUrl, 'receipt');
+    this.uploads.assertOwnedUrl(input.receiptUrl, 'receipt', userId);
     return this.prisma.$transaction(async (tx) => {
       // Serialize checkouts of the same member (prevents double activation fee / duplicate course orders).
       const [user] = await tx.$queryRaw<{ shippingAddress: string | null }[]>`
         SELECT "shippingAddress" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+      // One transfer receipt pays for one checkout. This also makes a double-tapped "send" harmless:
+      // the second request finds the first checkout's orders and is refused.
+      const reused = await tx.order.findFirst({
+        where: { receiptUrl: input.receiptUrl, status: { in: ['PENDING', 'APPROVED'] } },
+        select: { userId: true },
+      });
+      if (reused) {
+        throw new ConflictException({
+          code: reused.userId === userId ? 'ALREADY_SUBMITTED' : 'RECEIPT_REUSED',
+          message: reused.userId === userId ? 'This receipt was already sent with another order' : 'This receipt is already used',
+        });
+      }
       const quote = await this.quote(userId, input.items, tx);
       const shipping = input.shippingAddress?.trim() || user?.shippingAddress || null;
       if (quote.lines.some((l) => l.track === 'PRODUCT') && !shipping) {
@@ -167,11 +179,41 @@ export class OrdersService {
   }
 
   async cancel(userId: string, orderId: string) {
-    const { count } = await this.prisma.order.updateMany({
-      where: { id: orderId, userId, status: 'PENDING' },
-      data: { status: 'CANCELLED' },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+      const { count } = await tx.order.updateMany({
+        where: { id: orderId, userId, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      if (!count) throw new ConflictException({ code: 'NOT_CANCELLABLE', message: 'Only pending orders can be cancelled' });
+      await this.moveActivationFee(tx, await tx.order.findUniqueOrThrow({ where: { id: orderId } }), null);
     });
-    if (!count) throw new ConflictException({ code: 'NOT_CANCELLABLE', message: 'Only pending orders can be cancelled' });
+  }
+
+  /**
+   * The activation fee rides on one pending order per track. When that order is cancelled or
+   * rejected, the fee moves to the member's oldest other pending order on the same track, so
+   * that order now costs the fee and activates the member when approved.
+   */
+  private async moveActivationFee(tx: Tx, closed: Order, adminId: string | null) {
+    if (closed.activationFee <= 0) return;
+    const next = await tx.order.findFirst({
+      where: { userId: closed.userId, track: closed.track, status: 'PENDING', activationFee: 0 },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    if (!next) return;
+    await tx.order.update({
+      where: { id: next.id },
+      data: { activationFee: closed.activationFee, total: next.total + closed.activationFee },
+    });
+    await this.audit.log(tx, {
+      adminId,
+      action: 'order.fee_moved',
+      entity: 'Order',
+      entityId: next.id,
+      before: { total: next.total, activationFee: 0 },
+      after: { total: next.total + closed.activationFee, activationFee: closed.activationFee, fromOrder: closed.id },
+    });
   }
 
   // ======================= approval =======================
@@ -260,7 +302,7 @@ export class OrdersService {
       grantsMembership: p.grantsMembership,
       warning:
         !p.grantsMembership && !p.buyerActiveOnTrack
-          ? 'Buyer is not active on this track and this order carries no activation fee: buyer will not be activated.'
+          ? 'Buyer is not active on this track and this order carries no activation fee: approve the order with the fee first (approval will be refused).'
           : null,
       commissions: p.drafts.map((d) => ({ ...d, username: names.get(d.userId)?.username })),
       upline,
@@ -269,6 +311,10 @@ export class OrdersService {
   }
 
   async approve(adminId: string, orderId: string, now = new Date()) {
+    return retryOnConflict(() => this.approveOnce(adminId, orderId, now));
+  }
+
+  private async approveOnce(adminId: string, orderId: string, now: Date) {
     return this.prisma.$transaction(
       async (tx) => {
         // 1. Compare-and-swap: only one approval can ever win.
@@ -296,6 +342,19 @@ export class OrdersService {
     const adminId = opts.adminId;
     // 2. Serialize all approvals of the same buyer (rank + ownership must be computed one at a time).
     await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${order.userId} FOR UPDATE`;
+
+    // 2b. Activation fee: a member who is not active on this track can only be approved through the
+    // order that carries the fee. (Otherwise: check out twice, cancel the order with the fee, and get
+    // the fee-free one approved — never paying activation.)
+    if (!opts.replay && order.activationFee === 0) {
+      const m = await this.memberships.status(order.userId, now, tx);
+      if (!m[order.track].active) {
+        throw new ConflictException({
+          code: 'ACTIVATION_FEE_UNPAID',
+          message: 'Buyer is not active on this track: approve the order that carries the activation fee first',
+        });
+      }
+    }
 
     // 3. Stock (atomic, never negative).
     if (order.productId && !opts.replay) {
@@ -373,6 +432,8 @@ export class OrdersService {
       });
       if (!count) throw new ConflictException({ code: 'ALREADY_REVIEWED', message: 'Order is not pending' });
       const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${order.userId} FOR UPDATE`;
+      await this.moveActivationFee(tx, order, adminId);
       await this.audit.log(tx, { adminId, action: 'order.reject', entity: 'Order', entityId: orderId, after: { reason } });
       await this.outbox.enqueue(tx, {
         type: 'notify',
@@ -394,7 +455,7 @@ export class OrdersService {
     const [items, total] = await Promise.all([
       this.prisma.order.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         ...skipTake(q),
         omit: { reviewedById: true },
         include: { course: { select: { imageUrl: true } }, product: { select: { images: true, code: true } } },
@@ -454,3 +515,21 @@ export class OrdersService {
 }
 
 const sum = (d: LedgerEntryDraft[]) => d.reduce((s, x) => s + x.amount, 0);
+
+/** Postgres deadlock (40P01) / serialization failure (40001): the whole transaction can simply run again. */
+function isRetryable(e: unknown) {
+  const m = String((e as { message?: string })?.message ?? e);
+  return /40P01|40001|deadlock detected|could not serialize/i.test(m) || (e as { code?: string })?.code === 'P2034';
+}
+
+export async function retryOnConflict<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!isRetryable(e)) throw e;
+      if (i >= attempts) throw new ConflictException({ code: 'RETRY', message: 'Busy, please try again' });
+      await new Promise((r) => setTimeout(r, 20 * i + Math.random() * 50));
+    }
+  }
+}

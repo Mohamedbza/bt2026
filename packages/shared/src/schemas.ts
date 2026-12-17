@@ -9,7 +9,15 @@ export const phoneSchema = z
   .refine((s) => /^0[5-7]\d{8}$/.test(s), { message: 'Invalid phone number' });
 
 export const passwordSchema = z.string().min(8, 'Password must be at least 8 characters').max(128);
-export const moneySchema = z.number().int().nonnegative().max(1_000_000_000);
+// Max price keeps price × quantity (≤ 50) + fees inside Postgres int4.
+export const moneySchema = z.number().int().nonnegative().max(20_000_000);
+/** A display name with at least 2 visible characters (zero-width / control characters do not count). */
+export const usernameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(60)
+  .refine((v) => v.replace(/[\p{Cc}\p{Cf}\s]/gu, '').length >= 2, 'Name must have at least 2 visible characters');
 export const idSchema = z.string().trim().min(1).max(64);
 
 export const paginationSchema = z.object({
@@ -20,7 +28,7 @@ export type Pagination = z.infer<typeof paginationSchema>;
 
 // ---------- auth ----------
 export const registerSchema = z.object({
-  username: z.string().trim().min(2).max(60),
+  username: usernameSchema,
   phone: phoneSchema,
   email: z.string().trim().toLowerCase().email().optional(),
   password: passwordSchema,
@@ -41,7 +49,7 @@ export const adminLoginSchema = z.object({ username: z.string().trim().min(1), p
 // ---------- profile ----------
 export const updateProfileSchema = z
   .object({
-    username: z.string().trim().min(2).max(60),
+    username: usernameSchema,
     email: z.string().trim().toLowerCase().email().nullable(),
     shippingAddress: z.string().trim().max(300).nullable(),
     avatarUrl: z.string().url().nullable(),
@@ -137,7 +145,7 @@ export const adminUserListQuerySchema = paginationSchema.extend({
 export const adminCreateUserSchema = registerSchema.extend({ sponsorCode: idSchema.nullable() });
 export const adminUpdateUserSchema = z
   .object({
-    username: z.string().trim().min(2).max(60),
+    username: usernameSchema,
     phone: phoneSchema,
     email: z.string().trim().toLowerCase().email().nullable(),
     shippingAddress: z.string().trim().max(300).nullable(),
@@ -152,7 +160,8 @@ export const adminGrantMembershipSchema = z.object({
   note: z.string().trim().min(3).max(500),
 });
 export const adminAdjustmentSchema = z.object({
-  amount: z.number().int().refine((n) => n !== 0, 'Amount cannot be 0'),
+  // Balances are int4 in Postgres: keep one adjustment well inside that range.
+  amount: z.number().int().min(-100_000_000).max(100_000_000).refine((n) => n !== 0, 'Amount cannot be 0'),
   reason: z.string().trim().min(3).max(500),
 });
 export const adminResetUserPasswordSchema = z.object({ newPassword: passwordSchema });

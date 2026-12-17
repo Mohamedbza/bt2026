@@ -18,7 +18,7 @@ export async function createApp() {
 
 async function bootstrap() {
   const app = await createApp();
-  if (env().NODE_ENV !== 'production') {
+  if (env().NODE_ENV === 'development') {
     const doc = SwaggerModule.createDocument(
       app,
       new DocumentBuilder().setTitle('Business Titans API').setVersion('1.0').addBearerAuth().build(),

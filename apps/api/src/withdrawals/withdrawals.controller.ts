@@ -1,7 +1,7 @@
 import { Controller, Get, Header, Param, Post } from '@nestjs/common';
 import { rejectSchema, withdrawalListQuerySchema, withdrawalRequestSchema } from '@bt/shared';
 import type { z } from 'zod';
-import { AdminId, AdminRoute, AdminWrite, UserId, UserRoute } from '../common/auth.decorators';
+import { AdminId, AdminRoute, AdminWrite, AuthPrincipal, Principal, UserId, UserRoute } from '../common/auth.decorators';
 import { ZBody, ZQuery } from '../common/zod.pipe';
 import { WithdrawalsService } from './withdrawals.service';
 
@@ -19,8 +19,9 @@ export class WithdrawalsController {
   }
 
   @AdminRoute() @Get('admin/withdrawals')
-  list(@ZQuery(withdrawalListQuerySchema) q: z.infer<typeof withdrawalListQuerySchema>) {
-    return this.w.listAdmin(q);
+  list(@ZQuery(withdrawalListQuerySchema) q: z.infer<typeof withdrawalListQuerySchema>, @Principal() p: AuthPrincipal) {
+    // Bank details are for the admins who pay; read-only admins see them masked.
+    return this.w.listAdmin(q, p.role !== 'VIEWER');
   }
   @AdminWrite() @Get('admin/withdrawals/export.csv') @Header('content-type', 'text/csv; charset=utf-8')
   export() {
