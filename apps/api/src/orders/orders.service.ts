@@ -457,7 +457,8 @@ export class OrdersService {
       after: { total: order.total, commissions: p.drafts.length, paid: sum(p.drafts), rankChange: p.rankChange },
     });
 
-    await this.outbox.enqueue(
+    // Replayed history (migration) is not news: no "order accepted" / "new commission" messages.
+    if (!opts.replay) await this.outbox.enqueue(
       tx,
       {
         type: 'notify',

@@ -144,9 +144,10 @@ async function main() {
         phone,
         email,
         passwordHash: hash || '!',
-        // Start from the legacy rank (derived from purchases, some of which no longer exist in the data);
-        // the replay only ever upgrades it.
-        rankCode: legacyRankToTier(c.rank),
+        // Start at FREE so the replay sees each buyer's rank as it was before every purchase
+        // (owner rule for level 1). The legacy rank is restored afterwards if it is higher
+        // (it may come from purchases that no longer exist in the data): nobody is demoted.
+        rankCode: 'FREE',
         sponsorId: null, // linked after all users exist
         shippingAddress: c.shippingAddress ?? null,
         avatarUrl: c.profilePictureUrl ?? null,
@@ -381,6 +382,19 @@ async function main() {
     await prisma.$transaction((tx) => orders.applyApproval(tx, order, o.at, { adminId: null, replay: true }), { timeout: 60_000 });
     replayed++;
   }
+  // Restore legacy ranks that are above what the replay reached.
+  const rankOrder = new Map((await prisma.rankDefinition.findMany({ select: { code: true, sortOrder: true } })).map((x) => [x.code, x.sortOrder]));
+  for (const c of clients) {
+    const id = String(c._id);
+    if (!ids.has(id)) continue;
+    const legacy = legacyRankToTier(c.rank);
+    const u = await prisma.user.findUnique({ where: { id }, select: { rankCode: true } });
+    if (u && (rankOrder.get(legacy) ?? 0) > (rankOrder.get(u.rankCode) ?? 0)) {
+      await prisma.user.update({ where: { id }, data: { rankCode: legacy } });
+      issue('RANK_FROM_LEGACY', id, `replay reached ${u.rankCode}; legacy rank ${legacy} kept`);
+    }
+  }
+
   // ---------------- 6. withdrawals ----------------
   const wsorted = [...withdrawals].sort((a, b) => date(a.createdAt, now).getTime() - date(b.createdAt, now).getTime());
   for (const w of wsorted) {
