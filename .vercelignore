@@ -1,0 +1,17 @@
+# Never upload secrets or local data
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+.neon
+**/migration-report*
+**/reconciliation*.csv
+**/*.log
+# Build output / deps are rebuilt on Vercel
+node_modules
+**/node_modules
+**/dist
+**/coverage
+.turbo
+**/.turbo
