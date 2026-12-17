@@ -2,8 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../.. && pnpm -F @bt/shared build && pnpm -F @bt/api exec prisma generate && pnpm -F @bt/api build && pnpm -F @bt/api exec prisma migrate deploy",
+  "buildCommand": "cd ../.. && pnpm -F @bt/shared build && pnpm -F @bt/api exec prisma generate && pnpm -F @bt/api build && DATABASE_URL=\"${DATABASE_URL_UNPOOLED:-$DATABASE_URL}\" pnpm -F @bt/api exec prisma migrate deploy",
   "outputDirectory": "public",
+  "regions": [
+    "lhr1"
+  ],
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
