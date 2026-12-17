@@ -287,20 +287,24 @@ export class OrdersService {
     const rankChange = tierIndex(newTier) > tierIndex(currentTier) ? newTier : null;
 
     const chainRows = await this.network.upline(tx, order.userId);
-    const expiries = await this.memberships.expiriesFor(tx as Tx, chainRows.map((c) => c.id), now);
+    // Owner decision: eligibility is judged on the day the member paid (order sent with its receipt),
+    // so a sponsor does not lose a commission because the review took a few days.
+    const paidAt = order.createdAt < now ? order.createdAt : now;
+    const expiries = await this.memberships.expiriesFor(tx as Tx, chainRows.map((c) => c.id), paidAt);
     const drafts = computeCommissions({
       orderId: order.id,
       track: order.track,
       basePrice: order.unitPrice * order.quantity,
       buyerId: order.userId,
-      buyerTier: newTier,
+      // Owner decision: level 1 uses the buyer's rank BEFORE this purchase.
+      buyerTier: currentTier,
       alreadyOwned: alreadyOwned > 0,
       chain: chainRows.map((c) => ({
         id: c.id,
         tier: c.status === 'ACTIVE' ? c.tier : 'FREE', // disabled accounts never earn
         membershipExpiresAt: expiries.get(c.id) ?? {},
       })),
-      now,
+      now: paidAt,
     });
 
     return {
@@ -356,7 +360,14 @@ export class OrdersService {
   }
 
   async approve(adminId: string, orderId: string, now = new Date()) {
-    return retryOnConflict(() => this.approveOnce(adminId, orderId, now));
+    return retryOnConflict(async () => {
+      // Cheap early answer for repeated clicks, without holding a pooled connection in a transaction.
+      // (The compare-and-swap inside the transaction stays the real guarantee.)
+      const o = await this.prisma.order.findUnique({ where: { id: orderId }, select: { status: true } });
+      if (!o) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Order not found' });
+      if (o.status !== 'PENDING') throw new ConflictException({ code: 'ALREADY_REVIEWED', message: `Order is already ${o.status}` });
+      return this.approveOnce(adminId, orderId, now);
+    });
   }
 
   private async approveOnce(adminId: string, orderId: string, now: Date) {
@@ -570,7 +581,8 @@ const sum = (d: LedgerEntryDraft[]) => d.reduce((s, x) => s + x.amount, 0);
 /** Postgres deadlock (40P01) / serialization failure (40001): the whole transaction can simply run again. */
 function isRetryable(e: unknown) {
   const m = String((e as { message?: string })?.message ?? e);
-  return /40P01|40001|deadlock detected|could not serialize/i.test(m) || (e as { code?: string })?.code === 'P2034';
+  // P2028: no pooled connection free in time (burst of clicks / small serverless pool).
+  return /40P01|40001|deadlock detected|could not serialize|Unable to start a transaction/i.test(m) || ['P2034', 'P2028'].includes((e as { code?: string })?.code ?? '');
 }
 
 export async function retryOnConflict<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {

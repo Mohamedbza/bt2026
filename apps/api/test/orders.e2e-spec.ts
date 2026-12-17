@@ -96,19 +96,35 @@ describe('orders, pricing & commissions (e2e)', () => {
     await makeUser({ id: 'B', sponsorId: 'C5' });
     const course = await makeCourse(10_000);
     await approve((await buy('B', [{ track: 'COURSE', courseId: course.id }])).body.orders[0].id).expect(200);
-    // 10,000 DA makes the buyer SILVER → Bronze sponsor gets 20% (rank table).
-    // C5 L1 20% ; C4 expired ; C3 FREE ; C2 disabled ; C1 L5 4% (no compression)
-    expect(await balances(['C5', 'C4', 'C3', 'C2', 'C1'])).toEqual([2000, 0, 0, 0, 400]);
+    // Buyer was FREE before this purchase → Bronze sponsor gets 25% (rank table).
+    // C5 L1 25% ; C4 expired ; C3 FREE ; C2 disabled ; C1 L5 4% (no compression)
+    expect(await balances(['C5', 'C4', 'C3', 'C2', 'C1'])).toEqual([2500, 0, 0, 0, 400]);
     expect(ids).toHaveLength(5);
   });
 
-  it('level 1 uses the rank table (Bronze sponsor, Gold buyer → 15%)', async () => {
+  it('level 1 uses the buyer rank before the purchase (Free buyer becoming Gold → Bronze sponsor gets 25%)', async () => {
     await makeUser({ id: 'S', rank: 'BRONZE', active: ['COURSE'] });
     await makeUser({ id: 'B', sponsorId: 'S' });
     const big = await makeCourse(30_000);
     await approve((await buy('B', [{ track: 'COURSE', courseId: big.id }])).body.orders[0].id).expect(200);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: 'B' } })).rankCode).toBe('GOLD');
-    expect(await balances(['S'])).toEqual([4500]);
+    expect(await balances(['S'])).toEqual([7500]);
+    // The next purchase uses Gold → 15%.
+    const next = await makeCourse(10_000);
+    await approve((await buy('B', [{ track: 'COURSE', courseId: next.id }])).body.orders[0].id).expect(200);
+    expect(await balances(['S'])).toEqual([9000]);
+  });
+
+  it('eligibility is judged on the payment date, not the review date', async () => {
+    await makeUser({ id: 'ES', rank: 'BRONZE', active: ['COURSE'] });
+    await makeUser({ id: 'EB', sponsorId: 'ES' });
+    const c = await makeCourse(10_000);
+    const o = (await buy('EB', [{ track: 'COURSE', courseId: c.id }])).body.orders[0];
+    // Paid 3 days ago; the sponsor's membership ended yesterday, before the review.
+    await prisma.order.update({ where: { id: o.id }, data: { createdAt: new Date(Date.now() - 3 * 86_400_000) } });
+    await prisma.membership.updateMany({ where: { userId: 'ES' }, data: { startsAt: new Date(Date.now() - 30 * 86_400_000), expiresAt: new Date(Date.now() - 86_400_000) } });
+    await approve(o.id).expect(200);
+    expect(await balances(['ES'])).toEqual([2500]);
   });
 
   it('products use the same % table and quantity', async () => {

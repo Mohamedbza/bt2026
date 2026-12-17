@@ -65,8 +65,8 @@ account (RIP); an admin approves and marks it paid. Currency: integer DA everywh
 - Failure paths: upload failed → nothing sent; checkout failed → receipt object orphaned (cleanup job? §10 Q5); rejected → member notified with reason.
 
 ### Commissions (rules confirmed by the owner)
-- L1 (direct sponsor): rank table [sponsorTier][buyerTier] 25/20/15 %; L2–L10: 9,7,5,4,3,2,2,1,1 %; L11+: 1 % unlimited depth. Same % for courses and products. Base = item price (activation fee excluded).
-- Only active (membership on the matching track) and non-FREE beneficiaries earn; ineligible ancestor is skipped. Ranks above Gold earn Gold %. No commission on a course re-buy. Gold threshold 30,000 DA.
+- L1 (direct sponsor): rank table [sponsorTier][buyerTier] 25/20/15 %; L2–L10: 9,7,5,4,3,2,2,1,1 %; L11+: 1 % unlimited depth. Same % for courses and products. Base = item price (activation fee excluded). **The buyer tier is the buyer's rank before this purchase** (owner decision, 2026-12-17).
+- Only active (membership on the matching track) and non-FREE beneficiaries earn; ineligible ancestor is skipped. Ranks above Gold earn Gold %. No commission on a course re-buy. Gold threshold 30,000 DA. **Eligibility (membership active) is judged on the payment date** — when the order was sent with its receipt — not on the review date (owner decision, 2026-12-17). A hand-set rank is a floor; promotions still apply. Renewal: fee-only order, opens 30 days before expiry, adds 365 days to the current end.
 
 ### Withdrawal
 - State machine: `PENDING → APPROVED → PAID`, `PENDING|APPROVED → REJECTED`. Request inserts `WITHDRAWAL_HOLD` (−amount) under a row lock on the user; reject inserts `WITHDRAWAL_RELEASE` (+amount). One pending withdrawal at a time. RIP encrypted at rest, masked to the member.
