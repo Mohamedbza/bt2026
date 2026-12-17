@@ -5,60 +5,9 @@ import type { Me, Quote } from '../lib/types';
 import { t } from '../lib/i18n';
 import { colorSwatch, da } from '../lib/fmt';
 import { cart, clearCart, removeLine, setQty, toApiItems } from '../lib/cart';
-import { CONTACT, hasPayment, PAYMENT } from '../lib/config';
+import { PaymentAccounts } from '../components/PayInfo';
 import { CopyButton, Empty, FormError, Img, Money } from '../components/ui';
 import { ICheck, ITrash, IUpload } from '../components/icons';
-
-function PayDetails() {
-  return (
-    <Show
-      when={hasPayment()}
-      fallback={
-        <div class="alert alert-info">
-          {t('checkout.notSet')}
-          <Show when={CONTACT.phone}>
-            {' '}
-            <a class="ltr" href={`tel:${CONTACT.phone}`} style={{ 'font-weight': 600 }}>
-              {CONTACT.phone}
-            </a>
-          </Show>
-        </div>
-      }
-    >
-      <div class="pay">
-        <Show when={PAYMENT.holder}>
-          <div class="pay-row">
-            <div>
-              <div class="k">{t('checkout.holder')}</div>
-              <div class="v" style={{ 'font-family': 'var(--f-body)', 'font-size': '15px' }}>{PAYMENT.holder}</div>
-            </div>
-          </div>
-        </Show>
-        <Show when={PAYMENT.ccp}>
-          <div class="pay-row">
-            <div>
-              <div class="k">{t('checkout.ccp')}</div>
-              <div class="v ltr">
-                {PAYMENT.ccp}
-                <Show when={PAYMENT.ccpKey}> · {PAYMENT.ccpKey}</Show>
-              </div>
-            </div>
-            <CopyButton text={PAYMENT.ccpKey ? `${PAYMENT.ccp} ${PAYMENT.ccpKey}` : PAYMENT.ccp} />
-          </div>
-        </Show>
-        <Show when={PAYMENT.baridimobRip}>
-          <div class="pay-row">
-            <div>
-              <div class="k">{t('checkout.baridimob')} (RIP)</div>
-              <div class="v ltr">{PAYMENT.baridimobRip}</div>
-            </div>
-            <CopyButton text={PAYMENT.baridimobRip} />
-          </div>
-        </Show>
-      </div>
-    </Show>
-  );
-}
 
 export default function Cart() {
   const hasProducts = () => cart().some((l) => l.track === 'PRODUCT');
@@ -229,7 +178,7 @@ export default function Cart() {
                       {t('checkout.pay.d')}
                     </p>
                   </div>
-                  <PayDetails />
+                  <PaymentAccounts />
                   <div class="field">
                     <span>{t('checkout.receipt')}</span>
                     <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="sr-only" onChange={(e) => pick(e.currentTarget.files?.[0])} />

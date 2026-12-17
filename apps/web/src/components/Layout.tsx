@@ -79,7 +79,7 @@ export function Layout(p: { children?: JSX.Element }) {
         <div class="container">
           <span>Business Titans — {t('footer.tag')}</span>
           <span>
-            © {new Date().getFullYear()} {t('footer.rights')}
+            <A href="/terms">{lang() === 'fr' ? 'Conditions générales' : 'الشروط والأحكام'}</A> · © {new Date().getFullYear()} {t('footer.rights')}
           </span>
         </div>
       </footer>

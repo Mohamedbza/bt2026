@@ -7,6 +7,7 @@ import { categoryLabel, colorSwatch, productHasDescription, productTitle } from 
 import { addToCart } from '../lib/cart';
 import { ErrorBox, Loading, Price, toast } from '../components/ui';
 import { IBack, ITruck } from '../components/icons';
+import { BuyInfo } from '../components/PayInfo';
 
 function Options(p: { label: string; values: string[]; value: string; set: (v: string) => void; swatch?: boolean }) {
   return (
@@ -159,6 +160,7 @@ export default function ProductPage() {
                 <Show when={productHasDescription(x())}>
                   <p class="desc">{x().description}</p>
                 </Show>
+                <BuyInfo track="PRODUCT" />
               </div>
             </div>
           )}

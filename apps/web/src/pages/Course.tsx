@@ -9,6 +9,7 @@ import { ErrorBox, Img, Loading, Price } from '../components/ui';
 import { IBack, IClock, ICourse, IStar } from '../components/icons';
 import { ACTIVATION_FEE } from '../lib/rules';
 import { da } from '../lib/fmt';
+import { BuyInfo } from '../components/PayInfo';
 
 export default function CoursePage() {
   const params = useParams();
@@ -87,6 +88,9 @@ export default function CoursePage() {
                 </Show>
                 <Show when={x().description}>
                   <p class="desc">{x().description}</p>
+                </Show>
+                <Show when={!owned()}>
+                  <BuyInfo track="COURSE" />
                 </Show>
               </div>
             </div>

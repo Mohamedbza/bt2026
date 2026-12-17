@@ -14,6 +14,7 @@ const Cart = lazy(() => import('./pages/Cart'));
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
 const Forgot = lazy(() => import('./pages/Forgot'));
+const Terms = lazy(() => import('./pages/Terms'));
 const AccountShell = lazy(() => import('./pages/account/Shell'));
 const Overview = lazy(() => import('./pages/account/Overview'));
 const Orders = lazy(() => import('./pages/account/Orders'));
@@ -46,6 +47,7 @@ render(
       <Route path="/login" component={Login} />
       <Route path="/register" component={Register} />
       <Route path="/forgot" component={Forgot} />
+      <Route path="/terms" component={Terms} />
       <Route
         path="/account"
         component={(p) => (

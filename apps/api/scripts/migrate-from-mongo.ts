@@ -194,6 +194,10 @@ async function main() {
     });
     courseMap.set(String(c._id), row.id);
   }
+  // The old app never stored product photos in Mongo: it listed them from the PHP host per product code.
+  const legacyImages = process.argv.includes('--no-legacy-images')
+    ? new Map<string, string[]>()
+    : await fetchLegacyProductImages(products.map((p) => str(p.customId).toLowerCase()).filter(Boolean));
   const productByTitle = new Map<string, { id: string; price: number }>();
   let maxCode = 0;
   for (const p of products) {
@@ -208,7 +212,9 @@ async function main() {
         description: str(p.description) || '-',
         category: str(p.category) || 'other',
         price: Math.max(0, int(p.price)),
-        images: /^https?:\/\//.test(str(p.assetsLink)) ? [str(p.assetsLink)] : [],
+        images: legacyImages.get(code)?.length
+          ? legacyImages.get(code)!
+          : /^https?:\/\//.test(str(p.assetsLink)) ? [str(p.assetsLink)] : [],
         colors: (p.colors ?? []).map(String),
         sizes: (p.sizes ?? []).map(String),
         shoeSizes: (p.pointures ?? []).map(String),
@@ -487,4 +493,40 @@ void main().catch((e) => {
   console.error(e);
   process.exit(1);
 });
+
+/** Product photo URLs from the legacy PHP host (get_product_images.php), sorted naturally. */
+async function fetchLegacyProductImages(codes: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const queue = [...codes];
+  let failed = 0;
+  const one = async (code: string) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const r = await fetch(
+          `https://businesstitans.pro/get_product_images.php?product_id=${encodeURIComponent(code)}`,
+          { signal: AbortSignal.timeout(20_000) },
+        );
+        const j = (await r.json()) as { images?: { url?: string }[] };
+        const urls = (j.images ?? [])
+          .map((x) => String(x.url ?? ''))
+          .filter((u) => u.startsWith('https://businesstitans.pro/products/'))
+          .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+        out.set(code, urls);
+        return;
+      } catch {
+        await new Promise((res) => setTimeout(res, 1000 * (attempt + 1)));
+      }
+    }
+    failed++;
+  };
+  // Two at a time: the PHP host drops requests under more load.
+  await Promise.all(
+    Array.from({ length: 2 }, async () => {
+      while (queue.length) await one(queue.shift()!);
+    }),
+  );
+  const found = [...out.values()].filter((v) => v.length).length;
+  console.log(`legacy product images: ${found}/${codes.length} products, ${failed} failed`);
+  return out;
+}
 

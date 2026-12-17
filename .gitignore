@@ -8,3 +8,5 @@ coverage/
 *.log
 reconciliation*.csv
 .neon
+
+.vercel
