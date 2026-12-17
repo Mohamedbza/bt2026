@@ -3,12 +3,16 @@
 E-commerce (courses + products) with a unilevel MLM commission plan.
 
 ```
-apps/api         NestJS 11 + Prisma + PostgreSQL   (done)
-apps/admin       SolidJS admin dashboard (Arabic, RTL) (done)
-apps/store       online store                      (next)
-apps/mobile      Expo React Native app             (last)
+apps/api         NestJS 11 + Prisma + PostgreSQL         (done)
+apps/admin       SolidJS admin dashboard (Arabic, RTL)    (done)
+apps/web         SolidJS + Tailwind online store          (done)
+apps/mobile      Flutter mobile app on the v1 API         (released 7.0.5+25)
 packages/shared  business rules, zod schemas, money utils
 ```
+
+The Flutter app is not part of the pnpm workspace: build it from `apps/mobile` with
+`flutter pub get` then `flutter run`. Release signing reads `apps/mobile/android/key.properties`
+and the keystore, which stay out of git.
 
 ## Run locally
 
