@@ -27,9 +27,13 @@ const schema = z.object({
   R2_PUBLIC_BASE_URL: z.string().url().optional(),
   EXPO_ACCESS_TOKEN: z.string().optional(),
   OUTBOX_INTERVAL_MS: z.coerce.number().int().positive().default(3000),
+  /** Set by Vercel. Serverless mode: no timers; outbox drained after each write request + by cron. */
+  VERCEL: z.string().optional(),
+  /** Vercel Cron sends "Authorization: Bearer <CRON_SECRET>". */
+  CRON_SECRET: z.string().optional(),
 });
 
-export type Env = z.infer<typeof schema>;
+export type Env = z.infer<typeof schema> & { SERVERLESS: boolean };
 
 let cached: Env | null = null;
 export function env(): Env {
@@ -43,12 +47,13 @@ export function env(): Env {
     // Without R2, upload checks fall back to "any https URL" (dev only); without real secrets, tokens are forgeable.
     const missing = (['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_PUBLIC_BASE_URL'] as const).filter((k) => !e[k]);
     if (missing.length) throw new Error(`Production needs uploads configured: ${missing.join(', ')}`);
+    if (e.VERCEL && (!e.CRON_SECRET || e.CRON_SECRET.length < 16)) throw new Error('CRON_SECRET (16+ chars) is required on Vercel');
     for (const k of ['JWT_ACCESS_SECRET'] as const) {
       const v = (e as Record<string, unknown>)[k];
       if (typeof v === 'string' && v.length < 32) throw new Error(`${k} must be at least 32 random characters in production`);
     }
   }
-  cached = e;
+  cached = { ...e, SERVERLESS: !!e.VERCEL };
   return cached;
 }
 /** For tests. */

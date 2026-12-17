@@ -162,4 +162,66 @@ describe('auth & access control (e2e)', () => {
     expect(bad.attempts).toBe(1);
     expect(bad.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
   });
+
+  it('logout and password change end access tokens immediately', async () => {
+    const u = await makeUser({ id: 'L' });
+    const a = (await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'password123' }).expect(200)).body;
+    const b = (await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'password123' }).expect(200)).body;
+    await http(app).get('/v1/me').set('authorization', `Bearer ${a.accessToken}`).expect(200);
+    await http(app).post('/v1/auth/logout').send({ refreshToken: a.refreshToken }).expect(204);
+    await http(app).get('/v1/me').set('authorization', `Bearer ${a.accessToken}`).expect(401);
+    await http(app).get('/v1/me').set('authorization', `Bearer ${b.accessToken}`).expect(200);
+    const fresh = await http(app).post('/v1/auth/password/change').set('authorization', `Bearer ${b.accessToken}`)
+      .send({ currentPassword: 'password123', newPassword: 'newpassword1' }).expect(200);
+    await http(app).get('/v1/me').set('authorization', `Bearer ${b.accessToken}`).expect(401);
+    await http(app).get('/v1/me').set('authorization', `Bearer ${fresh.body.accessToken}`).expect(200);
+  });
+
+  it('locks the account after 5 wrong passwords; reset unlocks', async () => {
+    const u = await makeUser({ id: 'K' });
+    for (let i = 0; i < 4; i++) await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'wrong-pass' }).expect(401);
+    const locked = await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'wrong-pass' }).expect(401);
+    expect(locked.body.code).toBe('ACCOUNT_LOCKED');
+    const right = await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'password123' }).expect(401);
+    expect(right.body.code).toBe('ACCOUNT_LOCKED');
+    await prisma.user.update({ where: { id: 'K' }, data: { lockedUntil: new Date(Date.now() - 1000) } });
+    await http(app).post('/v1/auth/login').send({ phone: u.phone, password: 'password123' }).expect(200);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: 'K' } })).failedLogins).toBe(0);
+  });
+
+  it('changing the email needs the current password and warns the old address', async () => {
+    await makeUser({ id: 'M' });
+    await prisma.user.update({ where: { id: 'M' }, data: { email: 'old@mail.dz' } });
+    const t = await userToken(app, 'M');
+    const bad = await http(app).patch('/v1/me').set('authorization', `Bearer ${t}`).send({ email: 'new@mail.dz' }).expect(400);
+    expect(bad.body.code).toBe('WRONG_PASSWORD');
+    await http(app).patch('/v1/me').set('authorization', `Bearer ${t}`).send({ username: 'Renamed' }).expect(200);
+    await http(app).patch('/v1/me').set('authorization', `Bearer ${t}`).send({ email: 'new@mail.dz', currentPassword: 'password123' }).expect(200);
+    await drain(app);
+    expect(mailbox(app).some((m) => m.to === 'old@mail.dz')).toBe(true);
+  });
+
+  it('admin two-step login (TOTP)', async () => {
+    const { totpAt, currentStep } = await import('../src/common/totp');
+    const name = await makeAdmin('ADMIN', 'totp_admin');
+    const t = await adminToken(app, name);
+    const setup = await http(app).post('/v1/admin/auth/2fa/setup').set('authorization', `Bearer ${t}`).expect(200);
+    const secret = setup.body.secret;
+    expect(setup.body.otpauthUrl).toContain('otpauth://totp/');
+    await http(app).post('/v1/admin/auth/2fa/enable').set('authorization', `Bearer ${t}`).send({ code: '000000' === totpAt(secret, currentStep()) ? '111111' : '000000' }).expect(400);
+    await http(app).post('/v1/admin/auth/2fa/enable').set('authorization', `Bearer ${t}`).send({ code: totpAt(secret, currentStep()) }).expect(200);
+    await http(app).get('/v1/admin/me').set('authorization', `Bearer ${t}`).expect(401); // old session ended
+    const need = await http(app).post('/v1/admin/auth/login').send({ username: name, password: 'admin-password-1' }).expect(401);
+    expect(need.body.code).toBe('OTP_REQUIRED');
+    // same code cannot be replayed; the next step's code works
+    const next = totpAt(secret, currentStep() + 1);
+    const ok = await http(app).post('/v1/admin/auth/login').send({ username: name, password: 'admin-password-1', otp: next }).expect(200);
+    expect(ok.body.admin.totpSecretEnc).toBeUndefined();
+    await http(app).post('/v1/admin/auth/login').send({ username: name, password: 'admin-password-1', otp: next }).expect(401);
+  });
+
+  it('cron endpoints need the cron secret', async () => {
+    await http(app).get('/v1/cron/outbox').expect(401);
+    await http(app).get('/v1/cron/outbox').set('authorization', 'Bearer nope').expect(401);
+  });
 });

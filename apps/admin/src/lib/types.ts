@@ -18,6 +18,8 @@ export interface Admin {
   active?: boolean;
   lastLoginAt?: string | null;
   createdAt?: string;
+  totpEnabled?: boolean;
+  lockedUntil?: string | null;
 }
 export interface UserRef {
   id: string;

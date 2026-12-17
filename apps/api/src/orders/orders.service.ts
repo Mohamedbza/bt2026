@@ -26,7 +26,12 @@ export interface QuoteLine {
   color?: string;
   size?: string;
   shoeSize?: string;
+  /** Membership activation/renewal on its own (no course or product). */
+  renewal?: boolean;
 }
+
+/** Early renewal is possible this many days before the membership ends. */
+export const RENEWAL_WINDOW_DAYS = 30;
 
 export interface Quote {
   lines: QuoteLine[];
@@ -54,6 +59,10 @@ export class OrdersService {
 
   /** Server-side pricing. Never trusts prices from the client. */
   async quote(userId: string, items: CartItem[], db: Tx | PrismaService = this.prisma, now = new Date()): Promise<Quote> {
+    const renewals = items.flatMap((i) => (i.track === 'RENEWAL' ? [i.membership] : []));
+    if (new Set(renewals).size !== renewals.length) {
+      throw new BadRequestException({ code: 'DUPLICATE_RENEWAL', message: 'One renewal per track' });
+    }
     const courseIds = items.flatMap((i) => (i.track === 'COURSE' ? [i.courseId] : []));
     const productIds = items.flatMap((i) => (i.track === 'PRODUCT' ? [i.productId] : []));
     if (new Set(courseIds).size !== courseIds.length) {
@@ -79,8 +88,35 @@ export class OrdersService {
     const feeDue = new Set<Track>(
       (['COURSE', 'PRODUCT'] as Track[]).filter((t) => !membership[t].active && !pendingFeeTracks.some((p) => p.track === t)),
     );
+    // An explicit renewal carries the fee for its track (so other lines of that track don't).
+    for (const t of renewals) {
+      if (pendingFeeTracks.some((p) => p.track === t)) {
+        throw new ConflictException({ code: 'ORDER_PENDING', message: 'An activation for this track is already waiting for review' });
+      }
+      const exp = membership[t].expiresAt;
+      if (membership[t].active && exp && exp.getTime() - now.getTime() > RENEWAL_WINDOW_DAYS * 86_400_000) {
+        throw new BadRequestException({ code: 'RENEWAL_TOO_EARLY', message: `Renewal opens ${RENEWAL_WINDOW_DAYS} days before expiry` });
+      }
+      feeDue.delete(t);
+    }
+    // Stock is per product, not per line (two lines of the same product share it).
+    const wanted = new Map<string, number>();
+    for (const i of items) if (i.track === 'PRODUCT') wanted.set(i.productId, (wanted.get(i.productId) ?? 0) + (i.quantity ?? 1));
 
     const lines: QuoteLine[] = items.map((item) => {
+      if (item.track === 'RENEWAL') {
+        const fee = ACTIVATION_FEE[item.membership];
+        return {
+          track: item.membership,
+          itemId: `renewal:${item.membership}`,
+          title: item.membership === 'COURSE' ? 'تجديد اشتراك الدورات (سنة)' : 'تجديد اشتراك المنتجات (سنة)',
+          quantity: 1,
+          unitPrice: 0,
+          activationFee: fee,
+          lineTotal: fee,
+          renewal: true,
+        };
+      }
       if (item.track === 'COURSE') {
         const c = courses.find((x) => x.id === item.courseId);
         if (!c) throw new NotFoundException({ code: 'ITEM_NOT_FOUND', message: 'Course not available', itemId: item.courseId });
@@ -99,7 +135,7 @@ export class OrdersService {
         return val;
       };
       const quantity = item.quantity ?? 1;
-      if (p.stock !== null && p.stock < quantity) {
+      if (p.stock !== null && p.stock < (wanted.get(p.id) ?? quantity)) {
         throw new ConflictException({ code: 'OUT_OF_STOCK', message: 'Not enough stock', itemId: p.id });
       }
       const fee = feeDue.delete('PRODUCT') ? ACTIVATION_FEE.PRODUCT : 0;
@@ -143,7 +179,7 @@ export class OrdersService {
       }
       const quote = await this.quote(userId, input.items, tx);
       const shipping = input.shippingAddress?.trim() || user?.shippingAddress || null;
-      if (quote.lines.some((l) => l.track === 'PRODUCT') && !shipping) {
+      if (quote.lines.some((l) => l.track === 'PRODUCT' && !l.renewal) && !shipping) {
         throw new BadRequestException({ code: 'SHIPPING_REQUIRED', message: 'Shipping address required for products' });
       }
       const checkoutId = randomUUID();
@@ -155,8 +191,8 @@ export class OrdersService {
               checkoutId,
               userId,
               track: l.track,
-              courseId: l.track === 'COURSE' ? l.itemId : null,
-              productId: l.track === 'PRODUCT' ? l.itemId : null,
+              courseId: l.track === 'COURSE' && !l.renewal ? l.itemId : null,
+              productId: l.track === 'PRODUCT' && !l.renewal ? l.itemId : null,
               itemTitle: l.title,
               quantity: l.quantity,
               unitPrice: l.unitPrice,
@@ -165,7 +201,7 @@ export class OrdersService {
               color: l.color,
               size: l.size,
               shoeSize: l.shoeSize,
-              shippingAddress: l.track === 'PRODUCT' ? shipping : null,
+              shippingAddress: l.track === 'PRODUCT' && !l.renewal ? shipping : null,
               receiptUrl: input.receiptUrl,
             },
           }),
@@ -179,6 +215,10 @@ export class OrdersService {
   }
 
   async cancel(userId: string, orderId: string) {
+    await retryOnConflict(() => this.cancelOnce(userId, orderId));
+  }
+
+  private async cancelOnce(userId: string, orderId: string) {
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
       const { count } = await tx.order.updateMany({
@@ -191,14 +231,18 @@ export class OrdersService {
   }
 
   /**
-   * The activation fee rides on one pending order per track. When that order is cancelled or
-   * rejected, the fee moves to the member's oldest other pending order on the same track, so
-   * that order now costs the fee and activates the member when approved.
+   * The activation fee rides on one order per checkout and track. When that order is cancelled or
+   * rejected, the fee moves to another pending order of the same checkout and track (the transfer
+   * covered it), so that order activates the member when approved. Orders from other checkouts
+   * stay fee-free and cannot be approved while the member is inactive (ACTIVATION_FEE_UNPAID).
    */
   private async moveActivationFee(tx: Tx, closed: Order, adminId: string | null) {
     if (closed.activationFee <= 0) return;
+    // Only within the same checkout (one transfer covered the fee) and only if still needed.
+    const m = await this.memberships.status(closed.userId, new Date(), tx);
+    if (m[closed.track].active) return;
     const next = await tx.order.findFirst({
-      where: { userId: closed.userId, track: closed.track, status: 'PENDING', activationFee: 0 },
+      where: { userId: closed.userId, track: closed.track, status: 'PENDING', activationFee: 0, checkoutId: closed.checkoutId },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     if (!next) return;
@@ -238,8 +282,9 @@ export class OrdersService {
     ]);
 
     const currentTier = buyer.rank.tier as CommissionTier;
-    const newTier = buyer.rankManual ? currentTier : recomputeTier(currentTier, spend[0]!.spend, true);
-    const rankChange = !buyer.rankManual && tierIndex(newTier) > tierIndex(currentTier) ? newTier : null;
+    // A rank set by hand is a floor: purchases can still promote above it, never below.
+    const newTier = recomputeTier(currentTier, spend[0]!.spend, true);
+    const rankChange = tierIndex(newTier) > tierIndex(currentTier) ? newTier : null;
 
     const chainRows = await this.network.upline(tx, order.userId);
     const expiries = await this.memberships.expiriesFor(tx as Tx, chainRows.map((c) => c.id), now);
@@ -375,7 +420,7 @@ export class OrdersService {
 
     // 5. Rank + commissions.
     const p = await this.plan(tx, order, now);
-    if (p.rankChange) await tx.user.update({ where: { id: order.userId }, data: { rankCode: p.rankChange } });
+    if (p.rankChange) await tx.user.update({ where: { id: order.userId }, data: { rankCode: p.rankChange, rankManual: false } });
 
     await this.ledger.post(
       tx,
@@ -388,6 +433,8 @@ export class OrdersService {
         sourceUserId: order.userId,
         level: d.level,
         rateBp: d.rateBp,
+        // Replayed history keeps its real date (dashboards, monthly totals).
+        ...(opts.replay ? { createdAt: now } : {}),
       })),
     );
 
@@ -425,6 +472,10 @@ export class OrdersService {
   }
 
   async reject(adminId: string, orderId: string, reason: string) {
+    return retryOnConflict(() => this.rejectOnce(adminId, orderId, reason));
+  }
+
+  private async rejectOnce(adminId: string, orderId: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.order.updateMany({
         where: { id: orderId, status: 'PENDING' },

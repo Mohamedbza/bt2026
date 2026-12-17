@@ -104,7 +104,13 @@ export class WithdrawalsService {
     );
   }
 
-  reject(adminId: string, id: string, reason: string) {
+  async reject(adminId: string, id: string, reason: string, confirmNotPaid = false) {
+    // An APPROVED withdrawal may already be in an exported bank batch: releasing the money then
+    // would pay the member twice. The admin must confirm the transfer did not happen.
+    const cur = await this.prisma.withdrawal.findUnique({ where: { id }, select: { status: true } });
+    if (cur?.status === 'APPROVED' && !confirmNotPaid) {
+      throw new ConflictException({ code: 'CONFIRM_NOT_PAID', message: 'Confirm the bank transfer was not made before rejecting an approved withdrawal' });
+    }
     return this.transition(
       adminId,
       id,

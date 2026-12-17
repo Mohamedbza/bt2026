@@ -93,4 +93,19 @@ describe('withdrawals (e2e)', () => {
     const csv = await http(app).get('/v1/admin/withdrawals/export.csv').set('authorization', `Bearer ${admin}`).expect(200);
     expect(csv.text).toContain(`"'=HYPERLINK(""x"")"`);
   });
+
+  it('rejecting an approved withdrawal needs confirmation that it was not paid', async () => {
+    const id = (await req(1500).expect(201)).body.id;
+    await act(id, 'approve').expect(201);
+    await act(id, 'reject', { reason: 'bank refused' }).expect(409).expect((r) => expect(r.body.code).toBe('CONFIRM_NOT_PAID'));
+    await act(id, 'reject', { reason: 'bank refused', confirmNotPaid: true }).expect(201);
+    expect(await balances(['W'])).toEqual([5000]);
+  });
+
+  it('an adjustment sent twice with the same key is recorded once', async () => {
+    const send = () => http(app).post('/v1/admin/users/W/adjustments').set('authorization', `Bearer ${admin}`).send({ amount: 700, reason: 'bonus', idempotencyKey: 'form-abc-123' });
+    await send().expect(201);
+    expect((await send()).body.code).toBe('ALREADY_APPLIED');
+    expect(await balances(['W'])).toEqual([5700]);
+  });
 });

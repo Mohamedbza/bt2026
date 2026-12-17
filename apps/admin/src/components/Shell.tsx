@@ -56,6 +56,7 @@ function Layout(props: { children: any }) {
         { href: '/notifications', label: 'إرسال إشعار', icon: 'bell' },
         { href: '/audit', label: 'سجل العمليات', icon: 'audit' },
         ...(isSuper() ? [{ href: '/admins', label: 'المشرفون', icon: 'shield' }] : []),
+        { href: '/security', label: 'أمان حسابي', icon: 'key' },
       ],
     },
   ];

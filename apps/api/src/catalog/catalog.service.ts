@@ -166,7 +166,7 @@ export class CatalogService {
 
   // ---------- library (owned courses) ----------
   async library(userId: string, p: Pagination) {
-    const where = { userId, track: 'COURSE' as const, status: 'APPROVED' as const };
+    const where = { userId, track: 'COURSE' as const, status: 'APPROVED' as const, courseId: { not: null } };
     const [rows, total] = await Promise.all([
       this.prisma.order.findMany({
         where,

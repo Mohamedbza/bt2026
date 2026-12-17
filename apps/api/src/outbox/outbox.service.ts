@@ -37,7 +37,7 @@ export class OutboxService implements OnModuleInit, OnApplicationShutdown {
   }
 
   onModuleInit() {
-    if (env().NODE_ENV === 'test') return; // tests call drain() explicitly
+    if (env().NODE_ENV === 'test' || env().SERVERLESS) return; // tests call drain(); serverless: interceptor + cron
     // Never let a delivery problem (or a DB blip) escape the timer: an unhandled rejection kills Node.
     this.timer = setInterval(() => {
       this.drain().catch((e) => this.log.error(`drain failed: ${String(e)}`));

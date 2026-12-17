@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { AdminRole } from '@prisma/client';
 import { env } from '../config/env';
+import { randomUUID } from 'node:crypto';
 import { randomToken, sha256 } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -26,13 +27,18 @@ export class TokensService {
     return pair;
   }
 
-  private async create(kind: 'user' | 'admin', id: string, role?: AdminRole, familyId?: string): Promise<TokenPair & { tokenId: string }> {
-    const accessToken = await this.jwt.signAsync({ sub: id, kind, ...(role ? { role } : {}) });
+  private async create(kind: 'user' | 'admin', id: string, role?: AdminRole, familyId: string = randomUUID()): Promise<TokenPair & { tokenId: string }> {
+    const owner =
+      kind === 'user'
+        ? await this.prisma.user.findUniqueOrThrow({ where: { id }, select: { sessionVersion: true } })
+        : await this.prisma.admin.findUniqueOrThrow({ where: { id }, select: { sessionVersion: true } });
+    // sv: ends with "sign out everywhere"; fid: ends when this login's refresh family is revoked (logout, theft).
+    const accessToken = await this.jwt.signAsync({ sub: id, kind, sv: owner.sessionVersion, fid: familyId, ...(role ? { role } : {}) });
     const refreshToken = randomToken();
     const row = await this.prisma.refreshToken.create({
       data: {
         tokenHash: sha256(refreshToken),
-        ...(familyId ? { familyId } : {}),
+        familyId,
         expiresAt: new Date(Date.now() + env().REFRESH_TTL_DAYS * 86_400_000),
         ...(kind === 'user' ? { userId: id } : { adminId: id }),
       },
@@ -83,10 +89,16 @@ export class TokensService {
     });
   }
 
-  revokeAll(kind: 'user' | 'admin', id: string) {
-    return this.prisma.refreshToken.updateMany({
-      where: { ...(kind === 'user' ? { userId: id } : { adminId: id }), revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+  /** Sign out everywhere: refresh tokens revoked and every access token already issued stops working. */
+  async revokeAll(kind: 'user' | 'admin', id: string) {
+    await this.prisma.$transaction([
+      this.prisma.refreshToken.updateMany({
+        where: { ...(kind === 'user' ? { userId: id } : { adminId: id }), revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+      kind === 'user'
+        ? this.prisma.user.update({ where: { id }, data: { sessionVersion: { increment: 1 } } })
+        : this.prisma.admin.update({ where: { id }, data: { sessionVersion: { increment: 1 } } }),
+    ]);
   }
 }

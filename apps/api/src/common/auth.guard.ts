@@ -8,6 +8,8 @@ interface AccessPayload {
   sub: string;
   kind: 'user' | 'admin';
   role?: AuthPrincipal['role'];
+  sv?: number;
+  fid?: string;
 }
 
 /**
@@ -39,14 +41,24 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException({ code: 'INVALID_TOKEN', message: 'Invalid or expired token' });
     }
     if (payload.kind !== access.kind) throw new ForbiddenException('Wrong account type');
+    const ended = () => new UnauthorizedException({ code: 'SESSION_ENDED', message: 'Session ended, sign in again' });
+    if (payload.sv === undefined || !payload.fid) throw ended();
+    // The login this token belongs to must still be alive (logout / theft revoke its family).
+    const live = await this.prisma.refreshToken.findFirst({
+      where: { familyId: payload.fid, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (!live) throw ended();
 
     if (payload.kind === 'user') {
-      const u = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { status: true } });
+      const u = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { status: true, sessionVersion: true } });
       if (!u || u.status !== 'ACTIVE') throw new UnauthorizedException({ code: 'ACCOUNT_DISABLED', message: 'Account disabled' });
+      if (u.sessionVersion !== payload.sv) throw ended();
       req.principal = { kind: 'user', id: payload.sub } satisfies AuthPrincipal;
     } else {
-      const a = await this.prisma.admin.findUnique({ where: { id: payload.sub }, select: { active: true, role: true } });
+      const a = await this.prisma.admin.findUnique({ where: { id: payload.sub }, select: { active: true, role: true, sessionVersion: true } });
       if (!a || !a.active) throw new UnauthorizedException({ code: 'ACCOUNT_DISABLED', message: 'Admin disabled' });
+      if (a.sessionVersion !== payload.sv) throw ended();
       if (access.kind === 'admin' && access.roles.length && !access.roles.includes(a.role)) {
         throw new ForbiddenException('Insufficient role');
       }

@@ -37,6 +37,6 @@ export class WithdrawalsController {
   }
   @AdminWrite() @Post('admin/withdrawals/:id/reject')
   reject(@AdminId() a: string, @Param('id') id: string, @ZBody(rejectSchema) b: z.infer<typeof rejectSchema>) {
-    return this.w.reject(a, id, b.reason);
+    return this.w.reject(a, id, b.reason, b.confirmNotPaid === true);
   }
 }

@@ -21,7 +21,7 @@ export class AdminController {
   me(@AdminId() id: string) {
     return this.prisma.admin.findUniqueOrThrow({
       where: { id },
-      select: { id: true, username: true, email: true, role: true, lastLoginAt: true },
+      select: { id: true, username: true, email: true, role: true, lastLoginAt: true, totpEnabled: true },
     });
   }
 

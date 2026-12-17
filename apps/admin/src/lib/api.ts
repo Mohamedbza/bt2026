@@ -84,10 +84,10 @@ export const post = <T>(path: string, body: unknown = {}) => api<T>(path, { meth
 export const patch = <T>(path: string, body: unknown) => api<T>(path, { method: 'PATCH', body });
 export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
 
-export async function login(username: string, password: string) {
+export async function login(username: string, password: string, otp?: string) {
   const r = await api<{ admin: Admin; accessToken: string; refreshToken: string }>('/admin/auth/login', {
     method: 'POST',
-    body: { username, password },
+    body: { username, password, ...(otp ? { otp } : {}) },
   });
   setSession({ admin: r.admin, accessToken: r.accessToken, refreshToken: r.refreshToken });
 }

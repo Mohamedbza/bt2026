@@ -17,10 +17,16 @@ export class JobsService {
     const from = new Date(now.getTime() + 6 * 86_400_000);
     const to = new Date(now.getTime() + 7 * 86_400_000);
     // Latest membership per user+track expiring in the window (and not already renewed beyond it).
+    // Skips members already reminded for that track in the last 3 days, so a repeated run
+    // (cron retry, two instances) never sends twice.
     const rows = await this.prisma.$queryRaw<{ userId: string; track: 'COURSE' | 'PRODUCT' }[]>`
-      SELECT "userId", "track" FROM "Membership"
-      GROUP BY "userId", "track"
-      HAVING MAX("expiresAt") > ${from} AND MAX("expiresAt") <= ${to}`;
+      SELECT m."userId", m."track" FROM "Membership" m
+      GROUP BY m."userId", m."track"
+      HAVING MAX(m."expiresAt") > ${from} AND MAX(m."expiresAt") <= ${to}
+        AND NOT EXISTS (
+          SELECT 1 FROM "Notification" n
+          WHERE n."userId" = m."userId" AND n."createdAt" > ${new Date(now.getTime() - 3 * 86_400_000)}
+            AND n."data"->>'type' = 'membership' AND n."data"->>'track' = m."track"::text)`;
     if (!rows.length) return 0;
     await this.prisma.$transaction((tx) =>
       this.outbox.enqueue(
@@ -38,5 +44,15 @@ export class JobsService {
     );
     this.log.log(`queued ${rows.length} expiry reminders`);
     return rows.length;
+  }
+
+  /** Old rate-limit windows and delivered outbox events (kept 30 days for support). */
+  @Cron('30 3 * * *', { timeZone: 'Africa/Algiers' })
+  async purge(now = new Date()) {
+    const [rate, outbox] = await Promise.all([
+      this.prisma.rateLimit.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 3_600_000) }, OR: [{ blockedUntil: null }, { blockedUntil: { lt: now } }] } }),
+      this.prisma.outboxEvent.deleteMany({ where: { processedAt: { lt: new Date(now.getTime() - 30 * 86_400_000) } } }),
+    ]);
+    return { rateLimits: rate.count, outbox: outbox.count };
   }
 }

@@ -95,6 +95,11 @@ model User {
   avatarUrl       String?
   /// Cached SUM(LedgerEntry.amount). Never written outside a ledger transaction.
   balance         Int        @default(0)
+  /// Bumped to end every session at once (password change/reset, disable, token theft).
+  sessionVersion  Int        @default(0)
+  /// Wrong passwords in a row; the account is locked until lockedUntil after too many.
+  failedLogins    Int        @default(0)
+  lockedUntil     DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
@@ -119,6 +124,14 @@ model Admin {
   role         AdminRole  @default(ADMIN)
   active       Boolean    @default(true)
   lastLoginAt  DateTime?
+  sessionVersion Int      @default(0)
+  failedLogins Int        @default(0)
+  lockedUntil  DateTime?
+  /// Two-step login (authenticator app, TOTP). Secret is encrypted at rest.
+  totpSecretEnc String?
+  totpEnabled  Boolean    @default(false)
+  /// Last accepted 30-second step, so one code cannot be used twice.
+  totpLastStep Int?
   createdAt    DateTime   @default(now())
   auditLogs    AuditLog[]
   refreshTokens RefreshToken[]
@@ -355,4 +368,14 @@ model AuditLog {
 
   @@index([entity, entityId])
   @@index([createdAt])
+}
+
+/// Fixed-window rate-limit counters, shared by every API instance (serverless-safe).
+model RateLimit {
+  key       String   @id
+  hits      Int
+  expiresAt DateTime
+  blockedUntil DateTime?
+
+  @@index([expiresAt])
 }

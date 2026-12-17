@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
-import { login } from '../lib/api';
+import { ApiError, login } from '../lib/api';
 import { errorText } from '../lib/labels';
 
 // Level-2…10 rates of the plan, drawn as a ladder on the side panel.
@@ -8,6 +8,8 @@ const RATES = [25, 9, 7, 5, 4, 3, 2, 2, 1, 1];
 export default function Login() {
   const [username, setUsername] = createSignal('');
   const [password, setPassword] = createSignal('');
+  const [otp, setOtp] = createSignal('');
+  const [needOtp, setNeedOtp] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
 
@@ -16,8 +18,12 @@ export default function Login() {
     setBusy(true);
     setErr(null);
     try {
-      await login(username().trim(), password());
+      await login(username().trim(), password(), needOtp() ? otp().trim() : undefined);
     } catch (x) {
+      if (x instanceof ApiError && x.code === 'OTP_REQUIRED') {
+        setNeedOtp(true);
+        return;
+      }
       setErr(errorText(x));
     } finally {
       setBusy(false);
@@ -44,6 +50,12 @@ export default function Login() {
             <span>كلمة المرور</span>
             <input class="input ltr" type="password" autocomplete="current-password" required value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
           </label>
+          <Show when={needOtp()}>
+            <label class="field">
+              <span>رمز تطبيق المصادقة</span>
+              <input class="input ltr num" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxLength={6} required autofocus value={otp()} onInput={(e) => setOtp(e.currentTarget.value)} />
+            </label>
+          </Show>
           <Show when={err()}>
             <div class="notice error" role="alert">
               {err()}

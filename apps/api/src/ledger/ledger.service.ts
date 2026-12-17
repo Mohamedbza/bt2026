@@ -15,6 +15,8 @@ export interface LedgerWrite {
   rateBp?: number;
   note?: string;
   createdByAdmin?: string;
+  /** Only for replaying history (migration); live entries use now(). */
+  createdAt?: Date;
 }
 
 /**

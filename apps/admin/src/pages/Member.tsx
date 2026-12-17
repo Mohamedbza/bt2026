@@ -13,6 +13,9 @@ import { useRanks } from './Members';
 type Tab = 'overview' | 'ledger' | 'network' | 'upline' | 'orders' | 'withdrawals';
 type Action = null | 'membership' | 'rank' | 'sponsor' | 'adjust' | 'password' | 'edit' | 'status';
 
+// One key per adjustment form: a double click records the adjustment once.
+let adjustKey = crypto.randomUUID();
+
 export default function MemberPage() {
   const params = useParams<{ id: string }>();
   const [sp, setSp] = useSearchParams<{ tab?: Tab }>();
@@ -415,7 +418,8 @@ function Actions(props: { action: Action; close: () => void; d: MemberDetail }) 
         danger={Number(amount()) < 0}
         disabled={!Number.isInteger(Number(amount())) || Number(amount()) === 0 || note().trim().length < 3}
         onSubmit={async () => {
-          await post(`/admin/users/${p().id}/adjustments`, { amount: Number(amount()), reason: note().trim() });
+          await post(`/admin/users/${p().id}/adjustments`, { amount: Number(amount()), reason: note().trim(), idempotencyKey: adjustKey });
+          adjustKey = crypto.randomUUID();
           await refresh();
           await qc.invalidateQueries({ queryKey: ['ledger', p().id] });
           toast('سُجّل التعديل في الدفتر.');

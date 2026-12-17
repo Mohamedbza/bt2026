@@ -22,7 +22,7 @@ export default function Admins() {
   const [f, setF] = createSignal({ username: '', email: '', password: '', role: 'ADMIN' as Role });
   const [pw, setPw] = createSignal('');
   const refresh = () => qc.invalidateQueries({ queryKey: ['admins'] });
-  const update = async (a: Admin, body: Partial<{ role: Role; active: boolean }>, msg: string) => {
+  const update = async (a: Admin, body: Partial<{ role: Role; active: boolean; resetTwoFactor: true }>, msg: string) => {
     try {
       await patch(`/admin/admins/${a.id}`, body);
       toast(msg);
@@ -78,6 +78,10 @@ export default function Admins() {
                           <div class="cell-sub ltr" style={{ 'text-align': 'right' }}>
                             {a.email}
                           </div>
+                          <div class="cell-sub">
+                            {a.totpEnabled ? 'الدخول بخطوتين: مفعّل' : 'الدخول بخطوتين: غير مفعّل'}
+                            {a.lockedUntil && new Date(a.lockedUntil) > new Date() ? ' · مقفل مؤقتاً' : ''}
+                          </div>
                         </td>
                         <td>
                           <select
@@ -105,6 +109,12 @@ export default function Admins() {
 <Icon name="key" />
                               كلمة مرور جديدة
                             </button>
+                            <Show when={!me() && a.totpEnabled}>
+                              <button class="btn btn-sm" onClick={() => update(a, { resetTwoFactor: true }, 'أُعيد ضبط الدخول بخطوتين؛ سيفعّله المشرف من جديد.')}>
+<Icon name="shield" />
+                                إعادة ضبط الخطوتين
+                              </button>
+                            </Show>
                             <Show when={!me()}>
                               <button class="btn btn-warn btn-sm" style={{ color: a.active ? 'var(--red)' : undefined }} onClick={() => update(a, { active: !a.active }, a.active ? 'أُوقف المشرف وسُجّل خروجه.' : 'أُعيد تفعيل المشرف.')}>
 <Icon name="power" />

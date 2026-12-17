@@ -139,7 +139,7 @@ export class AdminUsersController {
   }
   @AdminRoute('SUPER_ADMIN') @Post(':id/adjustments')
   adjust(@AdminId() a: string, @Param('id') id: string, @ZBody(adminAdjustmentSchema) b: z.infer<typeof adminAdjustmentSchema>) {
-    return this.users.adjust(a, id, b.amount, b.reason);
+    return this.users.adjust(a, id, b.amount, b.reason, b.idempotencyKey);
   }
   @AdminWrite() @Post(':id/password') @HttpCode(204)
   async password(@AdminId() a: string, @Param('id') id: string, @ZBody(adminResetUserPasswordSchema) b: z.infer<typeof adminResetUserPasswordSchema>) {

@@ -147,7 +147,7 @@ export default function Cart() {
               <For each={cart()}>
                 {(l) => (
                   <div class="line" style={badItem() === l.id ? { 'box-shadow': 'inset 3px 0 0 var(--coral)' } : {}}>
-                    <A href={l.track === 'COURSE' ? `/courses/${l.id}` : `/shop`} class="thumb">
+                    <A href={l.track === 'COURSE' ? `/courses/${l.id}` : l.track === 'RENEWAL' ? '/account' : `/shop`} class="thumb">
                       <Img src={l.image} alt={l.title} />
                     </A>
                     <div class="info">
@@ -177,7 +177,7 @@ export default function Cart() {
                         </span>
                       </Show>
                       <div class="bottom">
-                        <Show when={l.track === 'PRODUCT'} fallback={<span class="muted" style={{ 'font-size': '13px' }}>{t('nav.courses')}</span>}>
+                        <Show when={l.track === 'PRODUCT'} fallback={<span class="muted" style={{ 'font-size': '13px' }}>{l.track === 'RENEWAL' ? t('acc.memberships') : t('nav.courses')}</span>}>
                           <div class="qty" style={{ height: '36px' }}>
                             <button aria-label="-" onClick={() => setQty(l.key, l.quantity - 1)}>−</button>
                             <span class="num">{l.quantity}</span>

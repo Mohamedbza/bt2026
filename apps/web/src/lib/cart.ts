@@ -2,7 +2,8 @@ import { createSignal } from 'solid-js';
 
 export interface CartLine {
   key: string;
-  track: 'COURSE' | 'PRODUCT';
+  /** RENEWAL: membership fee on its own; id = the membership track (COURSE | PRODUCT). */
+  track: 'COURSE' | 'PRODUCT' | 'RENEWAL';
   id: string;
   title: string;
   image: string;
@@ -32,7 +33,7 @@ export function addToCart(l: Omit<CartLine, 'key'>) {
   const key = keyOf(l);
   const cur = lines();
   const hit = cur.find((x) => x.key === key);
-  if (l.track === 'COURSE' && hit) return;
+  if ((l.track === 'COURSE' || l.track === 'RENEWAL') && hit) return;
   save(hit ? cur.map((x) => (x.key === key ? { ...x, quantity: Math.min(50, x.quantity + l.quantity) } : x)) : [...cur, { ...l, key }]);
 }
 export const setQty = (key: string, q: number) => save(lines().map((x) => (x.key === key ? { ...x, quantity: Math.max(1, Math.min(50, q)) } : x)));
@@ -43,7 +44,9 @@ export const inCart = (track: CartLine['track'], id: string) => lines().some((l)
 
 export const toApiItems = (ls: CartLine[]) =>
   ls.map((l) =>
-    l.track === 'COURSE'
+    l.track === 'RENEWAL'
+      ? { track: 'RENEWAL' as const, membership: l.id as 'COURSE' | 'PRODUCT' }
+      : l.track === 'COURSE'
       ? { track: 'COURSE' as const, courseId: l.id }
       : { track: 'PRODUCT' as const, productId: l.id, quantity: l.quantity, color: l.color, size: l.size, shoeSize: l.shoeSize },
   );

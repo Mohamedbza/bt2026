@@ -1,15 +1,15 @@
 import { createEffect, createSignal, Show } from 'solid-js';
-import { ApiError, patch, post, upload } from '../../lib/api';
+import { ApiError, patch, post, session, setSession, upload } from '../../lib/api';
 import type { Me } from '../../lib/types';
 import { t } from '../../lib/i18n';
 import { me, setMe, initials } from './me';
 import { FormError, Img, toast } from '../../components/ui';
 
 export default function Profile() {
-  const [f, setF] = createSignal({ username: '', email: '', shippingAddress: '' });
+  const [f, setF] = createSignal({ username: '', email: '', shippingAddress: '', currentPassword: '' });
   createEffect(() => {
     const m = me();
-    if (m) setF({ username: m.username, email: m.email ?? '', shippingAddress: m.shippingAddress ?? '' });
+    if (m) setF({ username: m.username, email: m.email ?? '', shippingAddress: m.shippingAddress ?? '', currentPassword: '' });
   });
   const set = (k: keyof ReturnType<typeof f>) => (e: { currentTarget: HTMLInputElement | HTMLTextAreaElement }) => setF({ ...f(), [k]: e.currentTarget.value });
   const [busy, setBusy] = createSignal(false);
@@ -19,6 +19,7 @@ export default function Profile() {
   const [pwErr, setPwErr] = createSignal<unknown>();
   const [pwBusy, setPwBusy] = createSignal(false);
   let file: HTMLInputElement | undefined;
+  const emailChanged = () => (f().email.trim().toLowerCase() || null) !== (me()?.email ?? null);
 
   async function save(e: Event) {
     e.preventDefault();
@@ -26,7 +27,14 @@ export default function Profile() {
     setError(undefined);
     try {
       const v = f();
-      const r = await patch<Me>('/me', { username: v.username.trim(), email: v.email.trim() || null, shippingAddress: v.shippingAddress.trim() || null });
+      const email = v.email.trim().toLowerCase() || null;
+      const r = await patch<Me>('/me', {
+        username: v.username.trim(),
+        email,
+        shippingAddress: v.shippingAddress.trim() || null,
+        ...(emailChanged() ? { currentPassword: v.currentPassword } : {}),
+      });
+      setF({ ...f(), currentPassword: '' });
       setMe({ ...me()!, ...r });
       toast(t('profile.saved'));
     } catch (err) {
@@ -58,7 +66,10 @@ export default function Profile() {
     setPwBusy(true);
     setPwErr(undefined);
     try {
-      await post('/auth/password/change', pw());
+      // Other devices are signed out; this one continues with the new session.
+      const tk = await post<{ accessToken: string; refreshToken: string }>('/auth/password/change', pw());
+      const cur = session();
+      if (cur) setSession({ ...cur, accessToken: tk.accessToken, refreshToken: tk.refreshToken });
       setPw({ currentPassword: '', newPassword: '' });
       toast(t('profile.password.done'));
     } catch (err) {
@@ -97,6 +108,12 @@ export default function Profile() {
           <span>{t('auth.email')}</span>
           <input class="input ltr" type="email" value={f().email} onInput={set('email')} />
         </label>
+        <Show when={emailChanged()}>
+          <label class="field">
+            <span>{t('profile.email.password')}</span>
+            <input class="input" type="password" autocomplete="current-password" required value={f().currentPassword} onInput={set('currentPassword')} />
+          </label>
+        </Show>
         <label class="field">
           <span>{t('profile.address')}</span>
           <textarea class="textarea" rows="2" placeholder={t('checkout.address.ph')} value={f().shippingAddress} onInput={set('shippingAddress')} />

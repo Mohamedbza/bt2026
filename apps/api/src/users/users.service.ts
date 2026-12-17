@@ -1,4 +1,6 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import type { CommissionTier } from '@bt/shared';
+import { verifyPassword } from '../common/password';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { z } from 'zod';
 import type {
   adminCreateUserSchema, adminGrantMembershipSchema, adminUpdateUserSchema, adminUserListQuerySchema, updateProfileSchema,
@@ -44,9 +46,35 @@ export class UsersService {
     return { ...u, memberships: await this.memberships.status(userId) };
   }
 
-  async updateProfile(userId: string, data: z.infer<typeof updateProfileSchema>) {
+  async updateProfile(userId: string, input: z.infer<typeof updateProfileSchema>) {
+    const { currentPassword, ...data } = input;
     if (data.avatarUrl) this.uploads.assertOwnedUrl(data.avatarUrl, 'avatar', userId);
-    await this.prisma.user.update({ where: { id: userId }, data });
+    const before = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, passwordHash: true, username: true } });
+    const emailChanges = data.email !== undefined && (data.email ?? null) !== (before.email ?? null);
+    if (emailChanges) {
+      // Password resets go to this address: changing it takes the password, not just a session.
+      if (!currentPassword || !(await verifyPassword(before.passwordHash, currentPassword)).ok) {
+        throw new BadRequestException({
+          code: 'WRONG_PASSWORD',
+          message: 'Enter your current password to change the email',
+          issues: [{ path: ['currentPassword'], message: 'Current password required' }],
+        });
+      }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data });
+      if (emailChanges && before.email) {
+        await this.outbox.enqueue(tx, {
+          type: 'email',
+          payload: {
+            to: before.email,
+            subject: 'Business Titans — تغيير البريد الإلكتروني',
+            text: `تم تغيير البريد الإلكتروني لحسابك (${before.username}) إلى ${data.email ?? 'لا شيء'}.
+إذا لم تقم بذلك، اتصل بالدعم فورًا.`,
+          },
+        });
+      }
+    });
     return this.profile(userId);
   }
 
@@ -146,7 +174,7 @@ export class UsersService {
 
   async setRank(adminId: string, userId: string, rankCode: string | null) {
     return this.prisma.$transaction(async (tx) => {
-      const before = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { rankCode: true, rankManual: true } });
+      const before = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { rankCode: true, rankManual: true, rank: { select: { tier: true } } } });
       let data: Prisma.UserUpdateInput;
       if (rankCode === null) {
         // Back to automatic: recompute from course spend.
@@ -154,7 +182,9 @@ export class UsersService {
           SELECT COALESCE(SUM("unitPrice" * "quantity"), 0)::int AS spend FROM "Order"
           WHERE "userId" = ${userId} AND "track" = 'COURSE' AND "status" = 'APPROVED'`;
         const any = await tx.order.count({ where: { userId, status: 'APPROVED' } });
-        data = { rankManual: false, rank: { connect: { code: recomputeTier('FREE', spendRow?.spend ?? 0, any > 0) } } };
+        // Never demotes: start from the current tier (legacy ranks have no order history here).
+        const tier = recomputeTier(before.rank.tier as CommissionTier, spendRow?.spend ?? 0, any > 0);
+        data = { rankManual: false, rank: { connect: { code: tier === before.rank.tier ? before.rankCode : tier } } };
       } else {
         const r = await tx.rankDefinition.findUnique({ where: { code: rankCode } });
         if (!r) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Rank not found' });
@@ -175,10 +205,15 @@ export class UsersService {
     });
   }
 
-  adjust(adminId: string, userId: string, amount: number, reason: string) {
+  adjust(adminId: string, userId: string, amount: number, reason: string, idempotencyKey?: string) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
-      const key = `adjustment:${userId}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+      const key = idempotencyKey
+        ? `adjustment:${userId}:${idempotencyKey}`
+        : `adjustment:${userId}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+      if (idempotencyKey && (await tx.ledgerEntry.findUnique({ where: { idempotencyKey: key }, select: { id: true } }))) {
+        throw new ConflictException({ code: 'ALREADY_APPLIED', message: 'This adjustment was already recorded' });
+      }
       await this.ledger.post(tx, [{ userId, type: 'ADJUSTMENT', amount, note: reason, createdByAdmin: adminId, idempotencyKey: key }]);
       await this.audit.log(tx, { adminId, action: 'user.adjust', entity: 'User', entityId: userId, after: { amount, reason } });
       await this.outbox.enqueue(tx, {

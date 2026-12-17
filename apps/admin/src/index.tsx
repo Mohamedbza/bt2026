@@ -27,6 +27,7 @@ const Ranks = lazy(() => import('./pages/Ranks'));
 const Admins = lazy(() => import('./pages/Admins'));
 const Notify = lazy(() => import('./pages/Notify'));
 const Audit = lazy(() => import('./pages/Audit'));
+const Security = lazy(() => import('./pages/Security'));
 
 render(
   () => (
@@ -42,6 +43,7 @@ render(
         <Route path="/admins" component={Admins} />
         <Route path="/notifications" component={Notify} />
         <Route path="/audit" component={Audit} />
+        <Route path="/security" component={Security} />
         <Route path="*" component={() => <div class="empty"><b>الصفحة غير موجودة</b><a href="/">العودة إلى لوحة القيادة</a></div>} />
       </Router>
     </QueryClientProvider>

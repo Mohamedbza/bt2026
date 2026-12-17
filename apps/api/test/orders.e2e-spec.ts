@@ -185,17 +185,25 @@ describe('orders, pricing & commissions (e2e)', () => {
     await makeUser({ id: 'F', sponsorId: top });
     const c1 = await makeCourse(20000);
     const c2 = await makeCourse(15000);
+    const c3 = await makeCourse(5000);
     const o1 = (await buy('F', [{ track: 'COURSE', courseId: c1.id }])).body.orders[0];
     const o2 = (await buy('F', [{ track: 'COURSE', courseId: c2.id }])).body.orders[0];
     expect([o1.activationFee, o2.activationFee]).toEqual([3000, 0]);
     // Approving the fee-free order first is refused.
     await approve(o2.id).expect(409).expect((r) => expect(r.body.code).toBe('ACTIVATION_FEE_UNPAID'));
-    // Cancelling the fee order moves the fee onto the other pending order.
+    // Cancelling the fee order does NOT move the fee onto another checkout (its receipt never covered it)…
     const t = await userToken(app, 'F');
     await http(app).post(`/v1/me/orders/${o1.id}/cancel`).set('authorization', `Bearer ${t}`).expect(204);
-    const moved = await prisma.order.findUniqueOrThrow({ where: { id: o2.id } });
-    expect([moved.activationFee, moved.total]).toEqual([3000, 18000]);
-    await approve(o2.id).expect(200);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: o2.id } })).activationFee).toBe(0);
+    await approve(o2.id).expect(409);
+    // …but inside one checkout it does (one transfer paid the whole cart).
+    await http(app).post(`/v1/admin/orders/${o2.id}/reject`).set('authorization', `Bearer ${admin}`).send({ reason: 'pay the fee' }).expect(200);
+    const both = (await buy('F', [{ track: 'COURSE', courseId: c2.id }, { track: 'COURSE', courseId: c3.id }])).body.orders;
+    expect(both.map((o: any) => o.activationFee)).toEqual([3000, 0]);
+    await http(app).post(`/v1/me/orders/${both[0].id}/cancel`).set('authorization', `Bearer ${t}`).expect(204);
+    const moved = await prisma.order.findUniqueOrThrow({ where: { id: both[1].id } });
+    expect([moved.activationFee, moved.total]).toEqual([3000, 8000]);
+    await approve(both[1].id).expect(200);
     const me = await http(app).get('/v1/me').set('authorization', `Bearer ${t}`).expect(200);
     expect(me.body.memberships.COURSE.active).toBe(true);
   });
@@ -222,5 +230,46 @@ describe('orders, pricing & commissions (e2e)', () => {
     const res = await Promise.all(orders.map((id) => approve(id)));
     expect(res.map((r) => `${r.status} ${r.body.code ?? ""}`)).toEqual(orders.map(() => "200 "));
     expect(await prisma.$queryRaw`SELECT 1 FROM "User" u LEFT JOIN "LedgerEntry" l ON l."userId" = u."id" GROUP BY u."id" HAVING u."balance" <> COALESCE(SUM(l."amount"), 0)`).toEqual([]);
+  });
+
+  it('renewal: fee-only order inside the 30-day window, appended to the current year', async () => {
+    await makeUser({ id: 'RN', active: ['COURSE'] });
+    const t = await userToken(app, 'RN');
+    const q = (items: unknown[]) => http(app).post('/v1/me/orders/quote').set('authorization', `Bearer ${t}`).send({ items });
+    await q([{ track: 'RENEWAL', membership: 'COURSE' }]).expect(400).expect((r) => expect(r.body.code).toBe('RENEWAL_TOO_EARLY'));
+    await prisma.membership.updateMany({ where: { userId: 'RN' }, data: { expiresAt: new Date(Date.now() + 10 * 86_400_000) } });
+    const quote = await q([{ track: 'RENEWAL', membership: 'COURSE' }]).expect(200);
+    expect(quote.body.total).toBe(3000);
+    const o = (await buy('RN', [{ track: 'RENEWAL', membership: 'COURSE' }])).body.orders[0];
+    expect([o.courseId, o.activationFee, o.total]).toEqual([null, 3000, 3000]);
+    await approve(o.id).expect(200);
+    const me = await http(app).get('/v1/me').set('authorization', `Bearer ${t}`).expect(200);
+    const days = (new Date(me.body.memberships.COURSE.expiresAt).getTime() - Date.now()) / 86_400_000;
+    expect(Math.round(days)).toBe(375);
+    expect(await prisma.ledgerEntry.count({ where: { orderId: o.id } })).toBe(0); // no commission on a fee
+    const lib = await http(app).get('/v1/me/library').set('authorization', `Bearer ${t}`).expect(200);
+    expect(lib.body.items).toEqual([]);
+  });
+
+  it('a hand-set rank is a floor: purchases still promote; back to automatic never demotes', async () => {
+    const [top] = await makeChain(1);
+    await makeUser({ id: 'MR', sponsorId: top, active: ['COURSE'] });
+    await http(app).post('/v1/admin/users/MR/rank').set('authorization', `Bearer ${admin}`).send({ rankCode: 'SILVER' }).expect((r) => expect(r.status).toBeLessThan(300));
+    const c = await makeCourse(30000);
+    const o = (await buy('MR', [{ track: 'COURSE', courseId: c.id }])).body.orders[0];
+    await approve(o.id).expect(200);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: 'MR' } })).rankCode).toBe('GOLD');
+    await makeUser({ id: 'LG', rank: 'GOLD' });
+    await http(app).post('/v1/admin/users/LG/rank').set('authorization', `Bearer ${admin}`).send({ rankCode: null }).expect((r) => expect(r.status).toBeLessThan(300));
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: 'LG' } })).rankCode).toBe('GOLD');
+  });
+
+  it('stock is checked per product across cart lines', async () => {
+    await makeUser({ id: 'ST' });
+    const p = await makeProduct(1000, { stock: 50 });
+    const t = await userToken(app, 'ST');
+    const r = await http(app).post('/v1/me/orders/quote').set('authorization', `Bearer ${t}`)
+      .send({ items: [{ track: 'PRODUCT', productId: p.id, quantity: 30 }, { track: 'PRODUCT', productId: p.id, quantity: 30 }] }).expect(409);
+    expect(r.body.code).toBe('OUT_OF_STOCK');
   });
 });

@@ -304,9 +304,23 @@ async function main() {
       });
     }
   }
-  const byPhone = new Map(clients.map((c) => [normalizePhone(c.phone), String(c._id)]));
+  // Product requests only carry the buyer's phone. Members without a usable phone (or sharing one)
+  // must never match: they would all collapse onto one key and receive other people's purchases.
+  const byPhone = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const c of clients) {
+    const p = normalizePhone(c.phone);
+    if (!p) continue;
+    if (byPhone.has(p)) ambiguous.add(p);
+    else byPhone.set(p, String(c._id));
+  }
   for (const r of productReqs) {
-    const userId = byPhone.get(normalizePhone(r.clientPhoneNumber));
+    const phone = normalizePhone(r.clientPhoneNumber);
+    const userId = phone && !ambiguous.has(phone) ? byPhone.get(phone) : undefined;
+    if (phone && ambiguous.has(phone)) {
+      issue('PRODUCT_REQUEST_AMBIGUOUS', r._id, `phone ${phone} belongs to several members (${str(r.clientName)}); not attributed`);
+      continue;
+    }
     if (!userId) {
       issue('PRODUCT_REQUEST_UNMATCHED', r._id, `no member with phone ${str(r.clientPhoneNumber)} (${str(r.clientName)})`);
       continue;
@@ -322,14 +336,26 @@ async function main() {
     }
     const qty = Math.max(1, int(r.quantity) || 1);
     const paid = Math.max(0, int(r.price));
-    // Legacy app sent price = product*qty (+1500 if not activated).
+    // Legacy app sent price = product*qty (+1500 if not activated, sometimes + delivery).
+    // Only the product price is commission base; the fee and any extra never are.
     let fee = 0;
-    let unit = Math.floor(paid / qty);
-    if (product.price > 0 && paid === product.price * qty + 1500) {
+    let unit: number;
+    const catalog = product.price * qty;
+    if (product.price <= 0) {
+      // Unknown catalog price: paying commissions on the whole amount would include fee/delivery.
+      unit = 0;
+      issue('PRODUCT_NEEDS_REVIEW', r._id, `"${str(r.productName)}" has no catalog price; paid ${paid} DA; no commission paid — review and adjust by hand if due`);
+    } else if (paid >= catalog + 1500) {
       fee = 1500;
       unit = product.price;
-    } else if (product.price > 0 && paid !== product.price * qty) {
-      issue('PRODUCT_PRICE_MISMATCH', r._id, `paid ${paid} for ${qty} × ${product.price}; commission base = ${unit * qty}`);
+      const extra = paid - catalog - 1500;
+      if (extra > 0) issue('PRODUCT_EXTRA_PAID', r._id, `paid ${paid} = ${catalog} product + 1500 fee + ${extra} extra (delivery?); base = ${catalog}`);
+    } else if (paid >= catalog) {
+      unit = product.price;
+      if (paid > catalog) issue('PRODUCT_EXTRA_PAID', r._id, `paid ${paid} for ${qty} × ${product.price}; extra ${paid - catalog} not in base`);
+    } else {
+      unit = Math.floor(paid / qty);
+      issue('PRODUCT_PRICE_MISMATCH', r._id, `paid ${paid} for ${qty} × ${product.price} (less than catalog); commission base = ${unit * qty}`);
     }
     const status = statusOf(r.status);
     const at = date(r.updatedAt ?? r.createdAt, now);
@@ -337,6 +363,7 @@ async function main() {
       at,
       data: {
         legacyId: String(r._id), checkoutId: String(r._id), userId, track: 'PRODUCT', productId: product.id, itemTitle: str(r.productName),
+        // total = price × qty + fee (DB rule); any extra paid (delivery?) is listed in the report only.
         quantity: qty, unitPrice: unit, activationFee: fee, total: unit * qty + fee, color: r.productColor ? String(r.productColor) : null,
         size: r.size ?? null, shoeSize: r.pointure ?? null, shippingAddress: r.shippingAddress ?? null,
         receiptUrl: str(r.versementUrlpic) || 'https://invalid.local/none', status, createdAt: date(r.createdAt, at),

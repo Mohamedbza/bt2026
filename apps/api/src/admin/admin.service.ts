@@ -8,7 +8,7 @@ import { page, skipTake } from '../common/pagination';
 import { OutboxService } from '../outbox/outbox.service';
 import { PrismaService } from '../prisma/prisma.service';
 
-const ADMIN_SAFE = { id: true, username: true, email: true, role: true, active: true, lastLoginAt: true, createdAt: true } as const;
+const ADMIN_SAFE = { id: true, username: true, email: true, role: true, active: true, lastLoginAt: true, createdAt: true, totpEnabled: true, lockedUntil: true } as const;
 
 @Injectable()
 export class AdminService {
@@ -73,15 +73,21 @@ export class AdminService {
       const before = await tx.admin.findUniqueOrThrow({ where: { id }, select: ADMIN_SAFE });
       const after = await tx.admin.update({
         where: { id },
-        data: { role: input.role, active: input.active, ...(input.password ? { passwordHash: await hashPassword(input.password) } : {}) },
+        data: {
+          role: input.role,
+          active: input.active,
+          ...(input.password ? { passwordHash: await hashPassword(input.password), failedLogins: 0, lockedUntil: null } : {}),
+          // Lost phone: a super admin turns two-step login off; the admin sets it up again.
+          ...(input.resetTwoFactor ? { totpEnabled: false, totpSecretEnc: null, totpLastStep: null } : {}),
+        },
         select: ADMIN_SAFE,
       });
       const supers = await tx.admin.count({ where: { role: 'SUPER_ADMIN', active: true } });
       if (supers === 0) throw new BadRequestException({ code: 'LAST_SUPER_ADMIN', message: 'At least one active super admin is required' });
-      await this.audit.log(tx, { adminId, action: 'admin.update', entity: 'Admin', entityId: id, before, after: { ...after, passwordChanged: !!input.password } });
+      await this.audit.log(tx, { adminId, action: 'admin.update', entity: 'Admin', entityId: id, before, after: { ...after, passwordChanged: !!input.password, twoFactorReset: !!input.resetTwoFactor } });
       return after;
     });
-    if (input.active === false || input.password || input.role) await this.tokens.revokeAll('admin', id);
+    if (input.active === false || input.password || input.role || input.resetTwoFactor) await this.tokens.revokeAll('admin', id);
     return res;
   }
 

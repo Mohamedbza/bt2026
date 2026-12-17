@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -26,6 +26,10 @@ import { OrdersController } from './orders/orders.controller';
 import { OrdersService } from './orders/orders.service';
 import { OutboxService } from './outbox/outbox.service';
 import { PrismaModule } from './prisma/prisma.module';
+import { PrismaService } from './prisma/prisma.service';
+import { clientIp, PgThrottlerStorage } from './common/pg-throttler.storage';
+import { CronController } from './cron/cron.controller';
+import { OutboxInterceptor } from './outbox/outbox.interceptor';
 import { UploadsController } from './uploads/uploads.controller';
 import { UploadsService } from './uploads/uploads.service';
 import { AdminUsersController, MeController } from './users/users.controller';
@@ -36,8 +40,17 @@ import { WithdrawalsService } from './withdrawals/withdrawals.service';
 @Module({
   imports: [
     PrismaModule,
-    ScheduleModule.forRoot(),
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: env().NODE_ENV === 'test' ? 100_000 : 300 }]),
+    // On Vercel there is no long-running process: timers are replaced by Vercel Cron (see CronController).
+    ...(env().SERVERLESS ? [] : [ScheduleModule.forRoot()]),
+    ThrottlerModule.forRootAsync({
+      imports: [PrismaModule],
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: env().NODE_ENV === 'test' ? 100_000 : 300 }],
+        getTracker: (req: any) => clientIp(req),
+        ...(env().NODE_ENV === 'test' ? {} : { storage: new PgThrottlerStorage(prisma) }),
+      }),
+    }),
     JwtModule.register({
       global: true,
       secret: env().JWT_ACCESS_SECRET,
@@ -56,11 +69,13 @@ import { WithdrawalsService } from './withdrawals/withdrawals.service';
     WithdrawalsController,
     UploadsController,
     AdminController,
+    CronController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: ErrorsFilter },
+    { provide: APP_INTERCEPTOR, useClass: OutboxInterceptor },
     AuditService,
     AuthService,
     TokensService,

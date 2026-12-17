@@ -6,7 +6,8 @@ services:
       POSTGRES_PASSWORD: bt
       POSTGRES_DB: business_titans
     ports:
-      - "5433:5432"
+      # Local machine only: this database holds real member data.
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
 volumes:

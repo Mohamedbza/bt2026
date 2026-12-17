@@ -23,6 +23,7 @@ export default function Withdrawals() {
   const page = () => Number(params.page ?? 1);
   const qc = useQueryClient();
   const [rejecting, setRejecting] = createSignal<Withdrawal | null>(null);
+  const [notPaid, setNotPaid] = createSignal(false);
   const [reason, setReason] = createSignal('');
   const [busy, setBusy] = createSignal<string | null>(null);
 
@@ -204,9 +205,10 @@ export default function Withdrawals() {
         description={rejecting() ? `يعود ${da(rejecting()!.amount)} إلى رصيد ${rejecting()!.user.username}، ويصله السبب في إشعار.` : ''}
         submitLabel="ارفض وأرجع المبلغ"
         danger
-        disabled={reason().trim().length < 3}
+        disabled={reason().trim().length < 3 || (rejecting()?.status === 'APPROVED' && !notPaid())}
         onSubmit={async () => {
-          await post(`/admin/withdrawals/${rejecting()!.id}/reject`, { reason: reason().trim() });
+          await post(`/admin/withdrawals/${rejecting()!.id}/reject`, { reason: reason().trim(), ...(rejecting()!.status === 'APPROVED' ? { confirmNotPaid: true } : {}) });
+          setNotPaid(false);
           toast('رُفض الطلب وأُرجع المبلغ إلى الرصيد.');
           await refresh();
         }}
@@ -215,6 +217,12 @@ export default function Withdrawals() {
           <span>السبب</span>
           <input class="input" placeholder="مثال: رقم RIP غير صحيح" value={reason()} onInput={(e) => setReason(e.currentTarget.value)} />
         </label>
+        <Show when={rejecting()?.status === 'APPROVED'}>
+          <label class="row" style={{ '--gap': '8px', 'align-items': 'flex-start' }}>
+            <input type="checkbox" checked={notPaid()} onChange={(e) => setNotPaid(e.currentTarget.checked)} />
+            <span>هذا الطلب موافَق عليه وقد يكون في ملف التحويل البنكي. أؤكد أن التحويل لم يُنفَّذ (وإلا سيُدفع المبلغ مرتين).</span>
+          </label>
+        </Show>
       </FormModal>
     </>
   );

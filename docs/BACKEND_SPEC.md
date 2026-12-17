@@ -107,9 +107,10 @@ account (RIP); an admin approves and marks it paid. Currency: integer DA everywh
 None. Notification badge refreshes on app open and pull-to-refresh; order status arrives as a notification (+push when device tokens are wired). Polling is enough at this scale.
 
 ## 6. Background jobs
-- Outbox sweeper (every 3 s): `email`, `notify` (in-app + Expo push). Retries/backoff/dead-letter: to verify.
+On Vercel these run through Vercel Cron (`apps/api/vercel.json`); on a long-running server through `@nestjs/schedule` + the outbox timer.
+- Outbox: `email`, `notify` (in-app + Expo push). One transaction per event; failures retry after 30 s, 2 min, 8 min, 32 min, then stay as dead letters (`OutboxService.deadLetters()`). Delivered emails keep no code.
 - Daily membership expiry reminders.
-- Proposed: cleanup of expired refresh tokens / reset codes; orphaned upload cleanup.
+- Daily purge: old rate-limit windows, outbox events delivered more than 30 days ago.
 
 ## 7. Webhooks
 None (payments are manual transfers with receipt review).
@@ -142,9 +143,17 @@ auth · users · network · catalog · orders · commissions (pure engine) · le
 - RLS — defence in depth; optional (§10 Q4).
 - Observability (pino + correlation id, /health/ready, metrics), Docker + CI/CD to the VPS — **needed** for go-live (hosting not decided yet).
 
-## 10. Open questions
-1. Checkout and withdrawal double-tap: add an `Idempotency-Key` header (recommended)?
-2. Hosting for the API (VPS with Docker Compose + Caddy, as the skill recommends)? The cut-over date from the Express server?
+## 10. Decisions and open questions
+Decided:
+1. **Double-tap / duplicate checkout:** one transfer receipt pays for one checkout (`RECEIPT_REUSED` / `ALREADY_SUBMITTED`), and receipts live in the member's own upload folder. This covers checkout without an `Idempotency-Key` header. Withdrawals were already safe: only one pending request per member (`WITHDRAWAL_PENDING`) under a row lock.
+2. **Hosting: Vercel** (owner decision, 2026-12-17). Consequences, all implemented:
+   - API runs as one serverless function (`apps/api/api/index.js` → `dist/serverless.js`), config in `apps/api/vercel.json`.
+   - No timers: the outbox is drained at the end of every write request (`OutboxInterceptor`) and by Vercel Cron (`/v1/cron/outbox`, `/v1/cron/daily`, protected by `CRON_SECRET`).
+   - Rate limits are stored in Postgres (`RateLimit` table) and keyed on Vercel's `x-real-ip`, so they hold across instances.
+   - Postgres must be reached through a pooler (Neon / Supabase pooled URL with `pgbouncer=true&connection_limit=1`); migrations run in the Vercel build (`prisma migrate deploy`) and need the direct URL if the pooler is in transaction mode.
+   - Hobby plan allows crons at most daily; on Pro, set `/v1/cron/outbox` to every minute.
+4. **RLS:** not enabled. Every member query is scoped by the token's user id (verified route by route in the security review); revisit if other services ever get direct DB access.
+
+Open:
 3. Should the member app list "my orders" with status (web has it)?
-4. Enable Postgres RLS as defence in depth (needs a non-owner DB role)?
-5. Clean up receipt uploads that were never attached to an order?
+5. Clean up receipt uploads that were never attached to an order (R2 lifecycle rule on `receipts/` older than 30 days without an order)?

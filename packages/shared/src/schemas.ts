@@ -44,7 +44,14 @@ export const resetPasswordSchema = z.object({
   newPassword: passwordSchema,
 });
 export const changePasswordSchema = z.object({ currentPassword: z.string().min(1), newPassword: passwordSchema });
-export const adminLoginSchema = z.object({ username: z.string().trim().min(1), password: z.string().min(1) });
+export const adminLoginSchema = z.object({
+  username: z.string().trim().min(1),
+  password: z.string().min(1),
+  /** 6-digit code from the authenticator app, when two-step login is on. */
+  otp: z.string().trim().regex(/^\d{6}$/).optional(),
+});
+export const totpCodeSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/, '6 digits') });
+export const totpDisableSchema = z.object({ password: z.string().min(1), code: z.string().trim().regex(/^\d{6}$/, '6 digits') });
 
 // ---------- profile ----------
 export const updateProfileSchema = z
@@ -53,6 +60,8 @@ export const updateProfileSchema = z
     email: z.string().trim().toLowerCase().email().nullable(),
     shippingAddress: z.string().trim().max(300).nullable(),
     avatarUrl: z.string().url().nullable(),
+    /** Required when the email changes (password resets go to that address). */
+    currentPassword: z.string().min(1).max(200),
   })
   .partial();
 export const deviceTokenSchema = z.object({ token: z.string().min(10).max(300), platform: z.enum(['ios', 'android', 'web']) });
@@ -99,6 +108,8 @@ export const productUpdateSchema = productInputSchema.partial();
 
 // ---------- orders ----------
 export const cartItemSchema = z.discriminatedUnion('track', [
+  /** Activation / early renewal on its own: 3000 DA (courses) or 1500 DA (products), adds 365 days. */
+  z.object({ track: z.literal('RENEWAL'), membership: z.enum(['COURSE', 'PRODUCT']) }),
   z.object({ track: z.literal('COURSE'), courseId: idSchema }),
   z.object({
     track: z.literal('PRODUCT'),
@@ -115,7 +126,11 @@ export const checkoutSchema = quoteSchema.extend({
   receiptUrl: z.string().url(),
   shippingAddress: z.string().trim().max(300).optional(),
 });
-export const rejectSchema = z.object({ reason: z.string().trim().min(2).max(500) });
+export const rejectSchema = z.object({
+  reason: z.string().trim().min(2).max(500),
+  /** Withdrawals only: rejecting an APPROVED one (already in a bank batch) needs this confirmation. */
+  confirmNotPaid: z.boolean().optional(),
+});
 export const orderListQuerySchema = paginationSchema.extend({
   status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']).optional(),
   track: z.enum(['COURSE', 'PRODUCT']).optional(),
@@ -163,6 +178,8 @@ export const adminAdjustmentSchema = z.object({
   // Balances are int4 in Postgres: keep one adjustment well inside that range.
   amount: z.number().int().min(-100_000_000).max(100_000_000).refine((n) => n !== 0, 'Amount cannot be 0'),
   reason: z.string().trim().min(3).max(500),
+  /** Sent once per adjustment form, so a double submit cannot credit twice. */
+  idempotencyKey: z.string().trim().min(8).max(80).optional(),
 });
 export const adminResetUserPasswordSchema = z.object({ newPassword: passwordSchema });
 export const rankInputSchema = z.object({
@@ -179,7 +196,7 @@ export const adminInputSchema = z.object({
   role: z.enum(['SUPER_ADMIN', 'ADMIN', 'VIEWER']),
 });
 export const adminUpdateSchema = z
-  .object({ role: z.enum(['SUPER_ADMIN', 'ADMIN', 'VIEWER']), active: z.boolean(), password: passwordSchema })
+  .object({ role: z.enum(['SUPER_ADMIN', 'ADMIN', 'VIEWER']), active: z.boolean(), password: passwordSchema, resetTwoFactor: z.literal(true) })
   .partial();
 export const notificationSendSchema = z.object({
   title: z.string().trim().min(1).max(120),
